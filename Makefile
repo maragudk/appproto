@@ -12,8 +12,7 @@ build-docker:
 	docker build --platform linux/arm64 -t $(APP_NAME) .
 
 .PHONY: clean-all
-clean-all: test-down
-	rm -rf .versitygw
+clean-all:
 	rm -f $(DATABASE_PATH) $(DATABASE_PATH)-wal $(DATABASE_PATH)-shm
 
 .PHONY: cover
@@ -37,19 +36,8 @@ tailwindcss:
 	chmod a+x tailwindcss
 
 .PHONY: test
-test: test-up
-	AWS_ENDPOINT_URL=http://localhost:$$(./versitygw.sh port versitygw-test) go test -tags sqlite_fts5,sqlite_math_functions -coverprofile cover.out -shuffle on ./...
-
-.PHONY: test-down
-test-down:
-	./versitygw.sh down
-
-# Starts this checkout's versitygw for the tests in the background, unless it's already running.
-# Each checkout gets its own port, so tests in parallel worktrees don't share one.
-# It keeps running after the tests, until make test-down.
-.PHONY: test-up
-test-up:
-	@./versitygw.sh up
+test:
+	go test -tags sqlite_fts5,sqlite_math_functions -coverprofile cover.out -shuffle on ./...
 
 .PHONY: watch
 watch: tailwindcss
