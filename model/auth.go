@@ -4,24 +4,14 @@ import (
 	"maragu.dev/glue/model"
 )
 
-type AccountID = model.AccountID
-
-type Account struct {
-	ID      AccountID
-	Created Time
-	Updated Time
-	Name    string
-}
-
 type UserID = model.UserID
 
 type User struct {
-	ID        UserID
-	Created   Time
-	Updated   Time
-	AccountID AccountID `db:"account_id"`
-	Name      string
-	Active    bool
+	ID      UserID
+	Created Time
+	Updated Time
+	Name    string
+	Active  bool
 }
 
 type Role = model.Role
