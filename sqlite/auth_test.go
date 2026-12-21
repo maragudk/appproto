@@ -61,22 +61,27 @@ func TestDatabase_IsUserActive(t *testing.T) {
 }
 
 func TestDatabase_GetPermissions(t *testing.T) {
-	t.Run("returns the permissions of the user's roles, once each", func(t *testing.T) {
+	t.Run("returns the permissions of every role the user has, once each, and no others", func(t *testing.T) {
 		db := sqlitetest.NewDatabase(t, sqlitetest.WithFixtures("admin"))
 
+		// The admin has the admin and moderator roles, which share hide_post. The cat sitter role,
+		// held only by another user, grants feed_cat, which must not reach the admin.
 		err := db.H.Exec(t.Context(), `
-			insert into roles (role) values ('moderator');
-			insert into users_roles (user_id, role) values ('u_f4958e9cd27a553b08092c790ea44fbb', 'moderator');
-			insert into permissions (permission) values ('hide_post'), ('ban_user'), ('feed_cat');
+			insert into roles (role) values ('moderator'), ('cat_sitter');
+			insert into users (id, name) values ('u_cat', 'Cat Sitter');
+			insert into users_roles (user_id, role) values
+				('u_f4958e9cd27a553b08092c790ea44fbb', 'moderator'), ('u_cat', 'cat_sitter');
+			insert into permissions (permission) values ('hide_post'), ('ban_user'), ('label_post'), ('feed_cat');
 			insert into roles_permissions (role, permission) values
-				('admin', 'hide_post'), ('admin', 'ban_user'), ('moderator', 'hide_post')`)
+				('admin', 'hide_post'), ('admin', 'ban_user'),
+				('moderator', 'hide_post'), ('moderator', 'label_post'),
+				('cat_sitter', 'feed_cat')`)
 		is.NotError(t, err)
 
 		permissions, err := db.GetPermissions(t.Context(), "u_f4958e9cd27a553b08092c790ea44fbb")
 		is.NotError(t, err)
-		is.Equal(t, 2, len(permissions))
-		is.True(t, slices.Contains(permissions, "hide_post"), "has hide_post")
-		is.True(t, slices.Contains(permissions, "ban_user"), "has ban_user")
+		slices.Sort(permissions)
+		is.EqualSlice(t, []model.Permission{"ban_user", "hide_post", "label_post"}, permissions)
 	})
 
 	t.Run("returns no permissions for a user whose roles have none", func(t *testing.T) {

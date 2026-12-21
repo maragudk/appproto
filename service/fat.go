@@ -51,9 +51,9 @@ func NewFat(opts NewFatOptions) *Fat {
 // Setup every operation of the given [Fat] with the real capabilities, named concretely: the narrow
 // interfaces exist for the operations rather than for this.
 //
-// The wiring functions it calls are the list of what each operation actually depends on. A capability
-// that no operation wires yet is a parameter all the same, so the first operation to need one finds it
-// already plumbed.
+// The wiring functions it calls are the list of what each operation actually depends on. A new
+// capability becomes a parameter here even before any operation wires it, so the first operation to
+// need it finds it already plumbed.
 func Setup(f *Fat, db *sqlite.Database) {
 	GetUser(f, db)
 }

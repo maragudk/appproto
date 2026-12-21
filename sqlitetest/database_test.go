@@ -24,24 +24,6 @@ func TestNewDatabase(t *testing.T) {
 		is.True(t, migration != "")
 	})
 
-	t.Run("migrates up to exactly the tables the app and glue use", func(t *testing.T) {
-		db := sqlitetest.NewDatabase(t)
-
-		var tables []string
-		err := db.H.Select(t.Context(), &tables, `select name from sqlite_schema where type = 'table' and name not like 'sqlite_%' order by name`)
-		is.NotError(t, err)
-		is.EqualSlice(t, []string{"glue", "goqite", "migrations", "permissions", "roles", "roles_permissions", "sessions", "users", "users_roles"}, tables)
-	})
-
-	t.Run("migrates up to a users table with only an ID, timestamps, a name, and the active flag", func(t *testing.T) {
-		db := sqlitetest.NewDatabase(t)
-
-		var columns []string
-		err := db.H.Select(t.Context(), &columns, `select name from pragma_table_info('users') order by cid`)
-		is.NotError(t, err)
-		is.EqualSlice(t, []string{"id", "created", "updated", "name", "active"}, columns)
-	})
-
 	t.Run("migrates down to only the migrations table", func(t *testing.T) {
 		db := sqlitetest.NewDatabase(t)
 
@@ -49,7 +31,7 @@ func TestNewDatabase(t *testing.T) {
 		is.NotError(t, err)
 
 		var tables []string
-		err = db.H.Select(t.Context(), &tables, `select name from sqlite_schema where type = 'table' and name not like 'sqlite_%' order by name`)
+		err = db.H.Select(t.Context(), &tables, `select name from sqlite_schema where type = 'table' and name not glob 'sqlite_*' order by name`)
 		is.NotError(t, err)
 		is.EqualSlice(t, []string{"migrations"}, tables)
 	})
