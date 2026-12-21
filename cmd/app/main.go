@@ -5,25 +5,19 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
-	"os"
 	"time"
 
 	"maragu.dev/env"
 	"maragu.dev/errors"
 	"maragu.dev/glue/app"
-	"maragu.dev/glue/aws"
-	"maragu.dev/glue/email"
-	"maragu.dev/glue/email/lettermint"
 	gluehttp "maragu.dev/glue/http"
 	gluejobs "maragu.dev/glue/jobs"
-	"maragu.dev/glue/s3"
 	"maragu.dev/glue/sql"
 	"maragu.dev/glue/sqlitestore"
 
 	"app/html"
 	"app/http"
 	"app/jobs"
-	"app/model"
 	"app/service"
 	"app/sqlite"
 )
@@ -57,27 +51,6 @@ func start(ctx context.Context, log *slog.Logger, eg app.Goer) error {
 		return errors.Wrap(err, "error migrating database")
 	}
 
-	if env.GetBoolOrDefault("AWS_ENDPOINT_URL_LOCAL", false) {
-		s3Port, err := port("versitygw")
-		if err != nil {
-			return err
-		}
-		if err := os.Setenv("AWS_ENDPOINT_URL", fmt.Sprint("http://localhost:", s3Port)); err != nil {
-			return errors.Wrap(err, "error setting AWS endpoint URL")
-		}
-	}
-
-	awsConfig, err := aws.LoadDefaultConfig(ctx)
-	if err != nil {
-		return err
-	}
-
-	bucket := s3.NewBucket(s3.NewBucketOptions{
-		Config:    awsConfig,
-		Name:      env.GetStringOrDefault("S3_BUCKET_NAME", "bucket"),
-		PathStyle: env.GetBoolOrDefault("S3_PATH_STYLE", false),
-	})
-
 	runner := gluejobs.NewRunner(gluejobs.NewRunnerOpts{
 		Log:   log.With("component", "jobs.Runner"),
 		Queue: db.H.JobsQ,
@@ -95,27 +68,14 @@ func start(ctx context.Context, log *slog.Logger, eg app.Goer) error {
 	_, serverPort, _ := net.SplitHostPort(address)
 	baseURL := env.GetStringOrDefault("BASE_URL", "http://localhost:"+serverPort)
 
-	sender := lettermint.NewSender(lettermint.NewSenderOptions{
-		AppName:                   env.GetStringOrDefault("APP_NAME", "App"),
-		BaseURL:                   baseURL,
-		Emails:                    email.GetTemplates(),
-		Key:                       env.GetStringOrDefault("LETTERMINT_KEY", ""),
-		Log:                       log.With("component", "email.Sender"),
-		ReplyToEmailAddress:       model.EmailAddress(env.GetStringOrDefault("REPLY_TO_EMAIL_ADDRESS", "support@example.com")),
-		ReplyToEmailName:          env.GetStringOrDefault("REPLY_TO_EMAIL_NAME", "Support"),
-		TransactionalEmailAddress: model.EmailAddress(env.GetStringOrDefault("TRANSACTIONAL_EMAIL_ADDRESS", "transactional@example.com")),
-		TransactionalEmailName:    env.GetStringOrDefault("TRANSACTIONAL_EMAIL_NAME", "Transactional"),
-	})
-
 	jobs.Register(runner, jobs.RegisterOpts{
-		Log:    log.With("component", "jobs"),
-		Sender: sender,
+		Log: log.With("component", "jobs"),
 	})
 
 	svc := service.NewFat(service.NewFatOptions{
 		Log: log.With("component", "service.Fat"),
 	})
-	service.Setup(svc, bucket, db, sender)
+	service.Setup(svc, db)
 
 	store, err := sqlitestore.New(ctx, db.H.DB.DB)
 	if err != nil {

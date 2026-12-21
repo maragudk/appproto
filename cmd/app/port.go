@@ -16,7 +16,8 @@ func port(name string) (int, error) {
 }
 
 // hashPort for the given name in the given directory, from a hash of the directory and the name.
-// The hash is the POSIX cksum checksum, so the port is the same as from the port function in versitygw.sh.
+// The hash is the POSIX cksum checksum, so a shell gets the same port from
+// printf '%s' "$PWD/$name" | cksum | awk '{ print 20000 + $1 % 10000 }'.
 func hashPort(dir, name string) int {
 	b := []byte(dir + "/" + name)
 
