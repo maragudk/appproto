@@ -8,7 +8,6 @@ import (
 
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/trace"
-	"maragu.dev/glue/email/lettermint"
 
 	"app/model"
 	"app/sqlite"
@@ -54,8 +53,8 @@ func NewFat(opts NewFatOptions) *Fat {
 //
 // The wiring functions it calls are the list of what each operation actually depends on. A capability
 // that no operation wires yet is a parameter all the same, so the first operation to need one finds it
-// already plumbed: sender is waiting like that.
-func Setup(f *Fat, db *sqlite.Database, sender *lettermint.Sender) {
+// already plumbed.
+func Setup(f *Fat, db *sqlite.Database) {
 	GetUser(f, db)
 }
 

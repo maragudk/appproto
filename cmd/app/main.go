@@ -10,8 +10,6 @@ import (
 	"maragu.dev/env"
 	"maragu.dev/errors"
 	"maragu.dev/glue/app"
-	"maragu.dev/glue/email"
-	"maragu.dev/glue/email/lettermint"
 	gluehttp "maragu.dev/glue/http"
 	gluejobs "maragu.dev/glue/jobs"
 	"maragu.dev/glue/sql"
@@ -20,7 +18,6 @@ import (
 	"app/html"
 	"app/http"
 	"app/jobs"
-	"app/model"
 	"app/service"
 	"app/sqlite"
 )
@@ -71,27 +68,14 @@ func start(ctx context.Context, log *slog.Logger, eg app.Goer) error {
 	_, serverPort, _ := net.SplitHostPort(address)
 	baseURL := env.GetStringOrDefault("BASE_URL", "http://localhost:"+serverPort)
 
-	sender := lettermint.NewSender(lettermint.NewSenderOptions{
-		AppName:                   env.GetStringOrDefault("APP_NAME", "App"),
-		BaseURL:                   baseURL,
-		Emails:                    email.GetTemplates(),
-		Key:                       env.GetStringOrDefault("LETTERMINT_KEY", ""),
-		Log:                       log.With("component", "email.Sender"),
-		ReplyToEmailAddress:       model.EmailAddress(env.GetStringOrDefault("REPLY_TO_EMAIL_ADDRESS", "support@example.com")),
-		ReplyToEmailName:          env.GetStringOrDefault("REPLY_TO_EMAIL_NAME", "Support"),
-		TransactionalEmailAddress: model.EmailAddress(env.GetStringOrDefault("TRANSACTIONAL_EMAIL_ADDRESS", "transactional@example.com")),
-		TransactionalEmailName:    env.GetStringOrDefault("TRANSACTIONAL_EMAIL_NAME", "Transactional"),
-	})
-
 	jobs.Register(runner, jobs.RegisterOpts{
-		Log:    log.With("component", "jobs"),
-		Sender: sender,
+		Log: log.With("component", "jobs"),
 	})
 
 	svc := service.NewFat(service.NewFatOptions{
 		Log: log.With("component", "service.Fat"),
 	})
-	service.Setup(svc, db, sender)
+	service.Setup(svc, db)
 
 	store, err := sqlitestore.New(ctx, db.H.DB.DB)
 	if err != nil {

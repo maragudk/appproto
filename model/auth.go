@@ -21,8 +21,6 @@ type User struct {
 	Updated   Time
 	AccountID AccountID `db:"account_id"`
 	Name      string
-	Email     EmailAddress
-	Confirmed bool
 	Active    bool
 }
 
