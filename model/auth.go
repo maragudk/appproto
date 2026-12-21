@@ -7,11 +7,16 @@ import (
 type UserID = model.UserID
 
 type User struct {
+	// ID is the user's DID, such as "did:plc:..." or "did:web:...". It is the user's permanent identity on atproto,
+	// unlike the handle, which is a mutable display value that must never be used as a key.
 	ID      UserID
 	Created Time
 	Updated Time
-	Name    string
-	Active  bool
+	// Handle is the user's last verified handle, cached for display. It is nil when the user has no verified handle.
+	// Several users can briefly hold the same handle when it moves between accounts.
+	Handle *string
+	// Active is false when the app has deactivated the user.
+	Active bool
 }
 
 type Role = model.Role

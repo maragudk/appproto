@@ -21,6 +21,26 @@ func (d *Database) GetUser(ctx context.Context, id model.UserID) (model.User, er
 	return u, nil
 }
 
+// UpsertUser with the given ID and handle, returning the resulting user.
+// A new user is created active. For an existing user, only the handle is set, to null if handle is nil,
+// so a deactivated user stays deactivated.
+func (d *Database) UpsertUser(ctx context.Context, id model.UserID, handle *string) (model.User, error) {
+	var u model.User
+	err := d.H.InTx(ctx, func(ctx context.Context, tx *sql.Tx) error {
+		query := `
+			insert into users (id, handle) values (?, ?)
+			on conflict (id) do update set handle = excluded.handle`
+		if err := tx.Exec(ctx, query, id, handle); err != nil {
+			return err
+		}
+
+		// Read the row back instead of using a returning clause, which would miss the updated timestamp
+		// set by the users_updated_timestamp trigger.
+		return tx.Get(ctx, &u, `select * from users where id = ?`, id)
+	})
+	return u, err
+}
+
 func (d *Database) IsUserActive(ctx context.Context, id model.UserID) (bool, error) {
 	var active bool
 	query := `select active from users where id = ?`
