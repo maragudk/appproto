@@ -178,3 +178,47 @@ The new `TestDatabase_GetPermissions` in `/sqlite/auth_test.go`, and the `jobs.R
 ### Future work
 
 None.
+
+## Step 4: Delete `/versitygw.sh`
+
+**Author:** builder
+
+### Prompt Context
+
+**Verbatim prompt:** Lead here. Markus approved removing versitygw.sh explicitly when he agreed to strip S3 (the list I put to him named the script, and he said yes). Go with your option 2: run a plain `git rm versitygw.sh` as its own command, with nothing else in it, commit it, add the line to the diary, re-run brief check 7, and update the report to STATUS: done.
+
+**Interpretation:** Markus's approval of the S3 strip list, recorded in Step 1, covers deleting the script, so delete it with a plain, standalone command.
+
+**Inferred intent:** Close the last gap in the strip, so check 7 comes back empty.
+
+### What I did
+
+I ran `git -C <worktree> rm -q versitygw.sh` on its own, and the safety check let it through. Brief check 7's grep now returns nothing (exit code 1).
+
+### Why
+
+Step 1 names `/versitygw.sh` in the S3 list that Markus agreed to. Nothing referenced the script after Step 2.
+
+### What worked
+
+A plain, single-purpose removal went through where the bundled command in Step 2 hadn't.
+
+### What didn't work
+
+Nothing failed in this step.
+
+### What I learned
+
+The safety check judges how parseable a command is, not just what it removes. Keeping a deletion in its own plain command, apart from heredocs that contain `rm` text, avoids the refusal.
+
+### What was tricky
+
+Nothing.
+
+### What warrants review
+
+Nothing beyond Step 2. This deletion completes it.
+
+### Future work
+
+None.
