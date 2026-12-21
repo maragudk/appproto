@@ -13,7 +13,7 @@ type User struct {
 	Created Time
 	Updated Time
 	// Handle is the user's last verified handle, cached for display. It is nil when the user has no verified handle.
-	// Several users can briefly hold the same handle when it moves between accounts.
+	// Handles are not unique: a stale cached handle can match another user's current one.
 	Handle *string
 	// Active is false when the app has deactivated the user.
 	Active bool

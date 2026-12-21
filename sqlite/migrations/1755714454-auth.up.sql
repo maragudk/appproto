@@ -1,5 +1,5 @@
 create table users (
-  id text primary key check ( id glob 'did:*' ),
+  id text primary key check ( id glob 'did:[a-z]*:?*' ),
   created text not null default (strftime('%Y-%m-%dT%H:%M:%fZ')),
   updated text not null default (strftime('%Y-%m-%dT%H:%M:%fZ')),
   handle text check ( handle != '' and lower(handle) != 'handle.invalid' ),

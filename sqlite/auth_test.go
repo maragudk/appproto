@@ -19,12 +19,16 @@ func TestUsersTable(t *testing.T) {
 			name string
 			id   string
 		}{
-			{name: "an old local ID", id: "u_f4958e9cd27a553b08092c790ea44fbb"},
+			{name: "a local ID", id: "u_f4958e9cd27a553b08092c790ea44fbb"},
 			{name: "the empty string", id: ""},
 			{name: "a handle", id: "alice.example.com"},
 			{name: "a handle with an at sign", id: "@alice.example.com"},
 			{name: "a DID in upper case", id: "DID:PLC:QWERTYUIOPASDFGHJKLZXCVB"},
 			{name: "a DID with leading whitespace", id: " did:plc:qwertyuiopasdfghjklzxcvb"},
+			{name: "the prefix alone", id: "did:"},
+			{name: "a DID without a method-specific ID", id: "did:plc:"},
+			{name: "a DID without a method", id: "did::qwertyuiopasdfghjklzxcvb"},
+			{name: "a DID with an upper-case method", id: "did:PLC:qwertyuiopasdfghjklzxcvb"},
 		}
 
 		for _, test := range tests {
@@ -50,7 +54,8 @@ func TestUsersTable(t *testing.T) {
 		db := sqlitetest.NewDatabase(t)
 
 		err := db.H.Exec(t.Context(), `insert into users (handle) values ('nobody.example.com')`)
-		is.True(t, err != nil, "insert without an id must fail")
+		is.True(t, err != nil && strings.Contains(err.Error(), "NOT NULL constraint failed: users.id"),
+			"insert without an id must fail on not null, got: "+errString(err))
 	})
 
 	t.Run("rejects a handle that is empty or the invalid placeholder", func(t *testing.T) {
@@ -137,10 +142,36 @@ func TestDatabase_UpsertUser(t *testing.T) {
 		is.Equal(t, "new.example.com", *user.Handle)
 		is.Equal(t, "2000-01-01T00:00:00.000Z", user.Created.String())
 		is.True(t, user.Updated.T.After(user.Created.T), "updated is bumped")
+		is.True(t, user.Active, "user is still active")
 
 		stored, err := db.GetUser(t.Context(), user.ID)
 		is.NotError(t, err)
 		requireSameUser(t, stored, user)
+	})
+
+	t.Run("leaves updated alone when the handle is unchanged", func(t *testing.T) {
+		tests := []struct {
+			name   string
+			handle *string
+		}{
+			{name: "a handle", handle: new("same.example.com")},
+			{name: "no handle", handle: nil},
+		}
+
+		for _, test := range tests {
+			t.Run(test.name, func(t *testing.T) {
+				db := sqlitetest.NewDatabase(t)
+
+				err := db.H.Exec(t.Context(), `insert into users (id, handle, created, updated) values (?, ?, ?, ?)`,
+					"did:plc:abcdefghijklmnopqrstuvwx", test.handle, "2000-01-01T00:00:00.000Z", "2000-01-01T00:00:00.000Z")
+				is.NotError(t, err)
+
+				user, err := db.UpsertUser(t.Context(), "did:plc:abcdefghijklmnopqrstuvwx", test.handle)
+				is.NotError(t, err)
+				is.Equal(t, handleString(test.handle), handleString(user.Handle))
+				is.Equal(t, "2000-01-01T00:00:00.000Z", user.Updated.String())
+			})
+		}
 	})
 
 	t.Run("sets the handle to null when absent, which round-trips through GetUser", func(t *testing.T) {
