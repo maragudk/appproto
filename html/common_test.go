@@ -9,6 +9,7 @@ import (
 	"maragu.dev/is"
 
 	"app/html"
+	"app/model"
 )
 
 func TestPage(t *testing.T) {
@@ -24,6 +25,40 @@ func TestPage(t *testing.T) {
 
 		is.True(t, strings.Contains(render(t), want), "no "+want)
 	})
+}
+
+func TestPage_header(t *testing.T) {
+	const did = model.UserID("did:plc:ewvi7nxzyoun6zhxrhs64oiz")
+	signedIn := func(handle *string) html.PageProps {
+		return html.PageProps{UserID: new(did), Ctx: model.ContextWithUser(t.Context(), model.User{ID: did, Handle: handle})}
+	}
+
+	tests := []struct {
+		name     string
+		props    html.PageProps
+		expected []string
+		absent   []string
+	}{
+		{name: "links to the sign-in page when signed out", props: html.PageProps{}, expected: []string{`<a href="/login"`}, absent: []string{"Sign out"}},
+		{name: "shows the handle and a sign-out button when signed in", props: signedIn(new("me.example.com")),
+			expected: []string{"@me.example.com", `<form action="/logout" method="post"`, "Sign out"}, absent: []string{"/login", string(did)}},
+		{name: "shows the DID when there is no handle", props: signedIn(nil), expected: []string{string(did), "Sign out"}},
+		{name: "shows the DID when the user isn't in the context", props: html.PageProps{UserID: new(did), Ctx: t.Context()},
+			expected: []string{string(did), "Sign out"}},
+		{name: "shows nothing about signing in when that's hidden", props: html.PageProps{HideAuth: true}, absent: []string{"/login", "/logout"}},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			var b strings.Builder
+			is.NotError(t, html.Page(test.props).Render(&b))
+			for _, expected := range test.expected {
+				is.True(t, strings.Contains(b.String(), expected), "no "+expected)
+			}
+			for _, absent := range test.absent {
+				is.True(t, !strings.Contains(b.String(), absent), "unexpected "+absent)
+			}
+		})
+	}
 }
 
 // TestDatastarVersion guards the two independent pins of the Datastar version against each other:

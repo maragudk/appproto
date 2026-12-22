@@ -13,6 +13,8 @@ import (
 	data "maragu.dev/gomponents-datastar"
 	. "maragu.dev/gomponents/components"
 	. "maragu.dev/gomponents/html"
+
+	"app/model"
 )
 
 var hashOnce sync.Once
@@ -55,10 +57,36 @@ func Page(props PageProps, body ...Node) Node {
 	})
 }
 
-func header(_ PageProps) Node {
+func header(props PageProps) Node {
 	return Div(
-		container(false),
+		container(false,
+			If(!props.HideAuth,
+				Div(Class("flex items-center justify-end space-x-4 sm:space-x-8 py-2 text-white"),
+					auth(props),
+				),
+			),
+		),
 	)
+}
+
+// auth is who is signed in and a way out, or else a way in.
+func auth(props PageProps) Node {
+	if props.UserID == nil {
+		return A(Href("/login"), Class("hover:text-primary-200"), Text("Sign in"))
+	}
+
+	// Not every page has the user in the context, but the ID is always there.
+	name := string(*props.UserID)
+	if user := model.UserFromContext(props.Ctx); user != nil && user.Handle != nil {
+		name = "@" + *user.Handle
+	}
+
+	return Group{
+		Span(Class("truncate"), Text(name)),
+		Form(Action("/logout"), Method("post"),
+			Button(Type("submit"), Class("cursor-pointer whitespace-nowrap hover:text-primary-200"), Text("Sign out")),
+		),
+	}
 }
 
 func footer() Node {
