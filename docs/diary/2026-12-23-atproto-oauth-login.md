@@ -136,3 +136,58 @@ Keeping what a user typed out of telemetry. indigo puts the identifier in its er
 ### Future work
 
 The two reads of the access token are a bug in indigo that is worth reporting there. The workaround can go when it's fixed.
+
+## Step 3: Routes, pages, and the whole thing in a browser
+
+**Author:** builder
+
+### Prompt Context
+
+**Verbatim prompt:** Do not rename the Rex session. You are the builder for a task from your lead. Read the brief at /private/tmp/claude-502/s/015047202690/scratchpad/handoff-login/brief.md and follow it. Write your report to the file it names.
+**Interpretation:** The same prompt as in step 2. This step connects the client to the app: operations, routes, header, the sweep, and the tests of the whole app.
+**Inferred intent:** Someone can sign in and out, and every way that it can go wrong ends on a page that makes sense.
+
+### What I did
+
+- `/service/oauth.go` has the operations: start a login, complete it, log out, check that an OAuth session exists, and delete stale rows. `CompleteLogin` revokes the new tokens if anything fails after it has them.
+- `/http/login.go` has the routes and `localPath`, the open-redirect guard. `/http/auth.go` signs out a user whose OAuth session row is gone. Logout is registered through glue's `HTTPLogoutInjector`, and nowhere else.
+- `/html/login.go` has the sign-in page and the page for a login that failed. The header in `/html/common.go` shows the handle and a sign-out button, or a link to sign in.
+- `/cmd/app/main.go` makes the client and deletes stale rows at start and every hour. glue's `jobs` has no recurring jobs, so it's a ticker. `startOnNetwork` takes the test network as a Go value, and `start` passes nil.
+- `/cmd/app/main_internal_test.go` has the six browser tests.
+
+I planted the six faults from the brief one at a time. The intended tests failed for each. The output is in the report to the lead.
+
+### Why
+
+The browser is recognised by a random value in the cookie session, and not by keeping the `state` itself there, as audioadastra does. With the `state`, starting a login in a second tab overwrites the first, and the first can't complete. With one value for the browser, both can.
+
+A user whose OAuth session is gone is redirected to the page they asked for, instead of getting that page as signed out at once. glue has already put the user ID in the request's context by then, and has no way to take it out.
+
+### What worked
+
+Testing the routes behind the same middleware that glue uses, but in the `http` package and with a sign-in route that only the test has. Most cases run in milliseconds and without the network.
+
+glue's middleware needed nothing. The callback is a GET, which cross-origin protection lets through. The redirect to the authorization server comes after a form post, which a `form-action` directive could block, but the CSP has none, and `default-src` doesn't cover it.
+
+### What didn't work
+
+The first run of the browser tests failed with `no such table: users`. Each of them passed on its own. glue looks for migrations from the working directory, and only once per process. `TestStart` started the app from `/cmd/app` first, so no later test in the process had the app's migrations. All tests that start the app now change to the repository root first.
+
+### What I learned
+
+glue's `OpenTelemetry` middleware puts the raw query on the request's span as `url.query`, which for the callback has the authorization code and the `state`. A middleware in the app overwrites it, and a test looks for both values in all spans of a login. Requests that fail in glue's own middleware, before the app's, still have the query on their span. The code is of no use without the PKCE verifier and the DPoP key, but the right place to fix it is glue.
+
+### What was tricky
+
+`localPath` can't only look for `//`. Browsers read a backslash as a slash and drop tabs and newlines, so `/\evil.example` and `/<tab>/evil.example` go to another site too.
+
+### What warrants review
+
+- `localPath` and `CompleteLogin`, as the two places where a mistake is a security hole.
+- Sessions that are never refreshed are deleted after 14 days for a localhost client and 180 days for a confidential one. With only the `atproto` scope nothing refreshes them, so that's also how long a sign-in lasts.
+
+### Future work
+
+- glue's not-found page is outside the app's middleware, so it shows the DID instead of the handle, and doesn't notice that an OAuth session is gone.
+- glue could leave `url.query` out for routes that say so.
+- Nothing limits how many logins someone can start. Each one makes a few requests and a row that lives for up to two hours.
