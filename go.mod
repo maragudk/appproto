@@ -9,7 +9,7 @@ require (
 	go.opentelemetry.io/otel/trace v1.48.0
 	maragu.dev/env v0.2.0
 	maragu.dev/errors v0.3.0
-	maragu.dev/glue v0.0.0-20261218092906-4d568339ab36
+	maragu.dev/glue v0.0.0-20261222133956-2f0e98a76acf
 	maragu.dev/gomponents v1.4.0
 	maragu.dev/gomponents-datastar v0.4.0
 	maragu.dev/httph v0.4.1
