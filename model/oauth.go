@@ -11,8 +11,8 @@ type OAuthRequest struct {
 	State   string
 	Created Time
 	Updated Time
-	// BrowserID is a random value that is also in the cookie session of the browser that started the sign-in, so that
-	// no other browser can complete it.
+	// BrowserID is a random value that only the browser that started the sign-in can present, so that no other browser
+	// can complete it.
 	BrowserID string `db:"browser_id"`
 	// Redirect is the local path to send the user to after signing in.
 	Redirect string

@@ -42,8 +42,14 @@ func TestLogin(t *testing.T) {
 		// It works from localhost too, although the login itself is on 127.0.0.1.
 		b.Do(t, "open the front page", chromedp.Navigate(strings.Replace(a.url, "127.0.0.1", "localhost", 1)+"/"))
 		b.Do(t, "follow the link", chromedp.Click(`a[href="/login"]`), atprototest.WaitLoaded(`#handle`))
-		b.Do(t, "sign in", enterHandle(account), account.Authorize(), atprototest.WaitLoaded(signOut))
+		b.Do(t, "start signing in", enterHandle(account), account.SignIn())
+		var before, after string
+		is.NotError(t, a.db.H.Get(t.Context(), &before, `select token from sessions`))
+		b.Do(t, "authorize", atprototest.ClickButton("Authorize"), atprototest.WaitLoaded(signOut))
 
+		// Someone who knew the token of the cookie session from before has nothing now.
+		is.NotError(t, a.db.H.Get(t.Context(), &after, `select token from sessions`))
+		is.True(t, before != after, "the session token was not renewed")
 		is.Equal(t, "/", b.Path(t))
 		is.True(t, strings.Contains(b.Text(t, "body"), "@"+account.Handle.String()), b.Text(t, "body"))
 		user, err := a.db.GetUser(t.Context(), model.UserID(account.DID))

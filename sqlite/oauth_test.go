@@ -108,7 +108,33 @@ func TestDatabase_CreateOAuthSession(t *testing.T) {
 	t.Run("rejects a session for a user that doesn't exist", func(t *testing.T) {
 		db := sqlitetest.NewDatabase(t)
 
-		is.True(t, db.CreateOAuthSession(t.Context(), newOAuthSession("session-1")) != nil, "must fail")
+		is.Error(t, model.ErrorUserNotFound, db.CreateOAuthSession(t.Context(), newOAuthSession("session-1")))
+	})
+
+	t.Run("returns ErrorUserInactive for a user who is not active", func(t *testing.T) {
+		db := sqlitetest.NewDatabase(t, sqlitetest.WithFixtures("admin"))
+		is.NotError(t, db.H.Exec(t.Context(), `update users set active = 0 where id = ?`, adminID))
+
+		is.Error(t, model.ErrorUserInactive, db.CreateOAuthSession(t.Context(), newOAuthSession("session-1")))
+		is.Equal(t, 0, count(t, db, "oauth_sessions"))
+	})
+
+	t.Run("creates sessions that are deleted when their user is deactivated, and only then", func(t *testing.T) {
+		db := sqlitetest.NewDatabase(t, sqlitetest.WithFixtures("admin"))
+		other := newOAuthSession("session-2")
+		other.UserID = "did:plc:nobodyhomenobodyhomenobo"
+		_, err := db.SaveUser(t.Context(), other.UserID, nil)
+		is.NotError(t, err)
+		is.NotError(t, db.CreateOAuthSession(t.Context(), newOAuthSession("session-1")))
+		is.NotError(t, db.CreateOAuthSession(t.Context(), other))
+
+		is.NotError(t, db.H.Exec(t.Context(), `update users set active = 1, handle = 'me.example.com' where id = ?`, adminID))
+		is.Equal(t, 2, count(t, db, "oauth_sessions"))
+
+		is.NotError(t, db.H.Exec(t.Context(), `update users set active = 0 where id = ?`, adminID))
+		is.Equal(t, 1, count(t, db, "oauth_sessions"))
+		_, err = db.GetOAuthSession(t.Context(), other.UserID, other.ID)
+		is.NotError(t, err)
 	})
 
 	t.Run("creates sessions that are deleted with their user", func(t *testing.T) {

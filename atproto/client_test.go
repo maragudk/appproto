@@ -57,6 +57,7 @@ func TestNewClient(t *testing.T) {
 
 	t.Run("rejects a base URL that authorization servers would reject", func(t *testing.T) {
 		for _, baseURL := range []string{"", "example.com", "http://example.com", "https://example.com:8080", "https://example.com/app",
+			"https://example.com?", "https://example.com?a=b", "https://example.com#", "https://example.com#a",
 			"https://localhost.example.com:80", "http://127.0.0.1.example.com"} {
 			_, err := atproto.NewClient(atproto.NewClientOptions{BaseURL: baseURL, PrivateKey: key.Multibase(), KeyID: "key-1"})
 			is.True(t, err != nil, baseURL)
@@ -138,7 +139,7 @@ func TestClient_StartLogin(t *testing.T) {
 			{name: "handle", identifier: account.Handle.String(), isAccount: true},
 			{name: "DID", identifier: account.DID.String(), isAccount: true},
 			// The PDS's own name has a TLD that is not allowed for a handle, and .test names all lead to the same PDS.
-			{name: "host name", identifier: "pds.localhost"},
+			{name: "host name", identifier: "PDS.localhost"},
 			{name: "server URL", identifier: "https://pds.localhost/"},
 		}
 		for _, test := range tests {
@@ -183,7 +184,8 @@ func TestClient_StartLogin(t *testing.T) {
 		is.NotError(t, err)
 
 		for _, identifier := range []string{"", "correct horse battery staple", "hunter2", "http://hunter2.example.com",
-			"https://", "https://user:hunter2@example.com", "https://example.com/hunter2", "https://example.com:8080"} {
+			"https://", "https://user:hunter2@example.com", "https://example.com/hunter2", "https://example.com:8080",
+			"https://example.com?hunter2", "https://example.com#hunter2"} {
 			_, _, err := c.StartLogin(t.Context(), identifier)
 			is.Error(t, model.ErrorAccountNotFound, err)
 			is.True(t, !strings.Contains(err.Error(), "hunter2") && !strings.Contains(err.Error(), "horse"), err.Error())
@@ -210,6 +212,7 @@ func TestClient_CompleteLogin(t *testing.T) {
 		{name: "a denial", callback: model.OAuthCallback{Issuer: server, Error: "access_denied"}, expected: model.ErrorLoginDenied},
 		{name: "a denial without an issuer", callback: model.OAuthCallback{Error: "access_denied"}, expected: model.ErrorLoginDenied},
 		{name: "any other error", callback: model.OAuthCallback{Issuer: server, Error: "server_error"}, expected: model.ErrorTokenExchange},
+		{name: "an error with the state in it", callback: model.OAuthCallback{Issuer: server, Error: "no state-1"}, expected: model.ErrorTokenExchange},
 		{name: "no code", callback: model.OAuthCallback{Issuer: server}, expected: model.ErrorTokenExchange},
 	}
 	for _, test := range tests {
@@ -220,8 +223,45 @@ func TestClient_CompleteLogin(t *testing.T) {
 			test.callback.State = request.State
 			_, _, err = c.CompleteLogin(t.Context(), test.callback, request)
 			is.Error(t, test.expected, err)
+			is.True(t, !strings.Contains(err.Error(), request.State), err.Error())
 		})
 	}
+
+	t.Run("refuses a callback for another request", func(t *testing.T) {
+		c, err := atproto.NewClient(atproto.NewClientOptions{BaseURL: "http://127.0.0.1:8080"})
+		is.NotError(t, err)
+
+		_, _, err = c.CompleteLogin(t.Context(), model.OAuthCallback{State: "state-2", Issuer: server, Code: "code-1"}, request)
+		is.Error(t, model.ErrorTokenExchange, err)
+		is.True(t, strings.Contains(err.Error(), "no such request"), err.Error())
+	})
+
+	t.Run("keeps secrets out of the error when the authorization server repeats them", func(t *testing.T) {
+		sr := oteltest.NewSpanRecorder(t)
+		c, err := atproto.NewClient(atproto.NewClientOptions{
+			BaseURL: "http://127.0.0.1:8080",
+			Network: &atproto.Network{HTTPClient: &http.Client{Transport: roundTripper(func(*http.Request) (*http.Response, error) {
+				res := httptest.NewRecorder()
+				res.WriteHeader(http.StatusBadRequest)
+				_, err := res.WriteString(`{"error":"no code-1 for state-1 and verifier-1"}`)
+				return res.Result(), err
+			})}},
+		})
+		is.NotError(t, err)
+		request := request
+		request.PKCEVerifier = "verifier-1"
+		request.DPoPPrivateKey = newPrivateKey(t).Multibase()
+
+		_, _, err = c.CompleteLogin(t.Context(), model.OAuthCallback{State: request.State, Issuer: server, Code: "code-1"}, request)
+		is.Error(t, model.ErrorTokenExchange, err)
+		is.True(t, strings.Contains(err.Error(), "no REDACTED for REDACTED and REDACTED"), err.Error())
+		is.True(t, len(sr.Ended()) > 0, "no spans")
+		for _, span := range sr.Ended() {
+			for _, secret := range []string{"code-1", "state-1", "verifier-1"} {
+				is.True(t, !strings.Contains(spanText(span), secret), spanText(span))
+			}
+		}
+	})
 
 	t.Run("refuses a code that the authorization server didn't give", func(t *testing.T) {
 		n := atprototest.NewNetwork(t)

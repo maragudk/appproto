@@ -116,10 +116,8 @@ func CompleteLogin(f *Fat, db loginStore, client loginCompleter) {
 		if err != nil {
 			return login, err
 		}
-		if !user.Active {
-			return login, model.ErrorUserInactive
-		}
 
+		// This is also what refuses a user who isn't active.
 		if err := db.CreateOAuthSession(ctx, session); err != nil {
 			return login, err
 		}
@@ -223,7 +221,7 @@ func OAuthSessionExists(f *Fat, db oauthSessionExister) {
 	f.oauthSessionExists = db.OAuthSessionExists
 }
 
-// OAuthSessionExists for the given user. A user whose session is gone is signed out.
+// OAuthSessionExists for the given user.
 //
 // Panics unless the operation was wired, by [Setup] or by the function of the same name.
 func (f *Fat) OAuthSessionExists(ctx context.Context, userID model.UserID, id model.OAuthSessionID) (bool, error) {

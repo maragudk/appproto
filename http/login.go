@@ -20,12 +20,10 @@ import (
 	"app/model"
 )
 
-// sessionBrowserIDKey is the cookie session key for the random value that ties logins to the browser they started in.
-const sessionBrowserIDKey = "oauthBrowserID"
-
-type loginStarterCompleter interface {
+type loginer interface {
 	StartLogin(ctx context.Context, identifier, browserID, redirect string) (string, error)
 	CompleteLogin(ctx context.Context, callback model.OAuthCallback, browserID string) (model.Login, error)
+	Logout(ctx context.Context, userID model.UserID, id model.OAuthSessionID) error
 }
 
 type loginSessionManager interface {
@@ -36,7 +34,10 @@ type loginSessionManager interface {
 }
 
 // Login page, and the OAuth flow that it starts, which ends at the callback.
-func Login(r *Router, svc loginStarterCompleter, sm loginSessionManager, client oauthClient) {
+func Login(r *Router, svc loginer, sm loginSessionManager, client oauthClient) {
+	// The cookie session key for the random value that ties logins to the browser they started in.
+	const browserIDKey = "oauthBrowserID"
+
 	r.Group(func(r *Router) {
 		r.Use(addClientTypeToSpan(client))
 		if !client.Confidential() {
@@ -60,10 +61,10 @@ func Login(r *Router, svc loginStarterCompleter, sm loginSessionManager, client 
 				return nil, nil
 			}
 
-			browserID := sm.GetString(props.Ctx, sessionBrowserIDKey)
+			// Logins in several tabs share the browser ID, so that each of them can complete.
+			browserID := sm.GetString(props.Ctx, browserIDKey)
 			if browserID == "" {
 				browserID = rand.Text()
-				sm.Put(props.Ctx, sessionBrowserIDKey, browserID)
 			}
 
 			handle := props.R.FormValue("handle")
@@ -82,6 +83,7 @@ func Login(r *Router, svc loginStarterCompleter, sm loginSessionManager, client 
 				}
 			}
 
+			sm.Put(props.Ctx, browserIDKey, browserID)
 			http.Redirect(props.W, props.R, redirectURL, http.StatusSeeOther)
 			return nil, nil
 		})
@@ -93,25 +95,29 @@ func Login(r *Router, svc loginStarterCompleter, sm loginSessionManager, client 
 				return nil, nil
 			}
 
-			// A new token makes sure that nobody else can know the token of the signed-in session. Do it first, so
-			// that there is no OAuth session to clean up if it fails.
-			if err := sm.RenewToken(props.Ctx); err != nil {
-				trace.SpanFromContext(props.Ctx).RecordError(err)
-				return html.ErrorPage(props), err
-			}
-
 			query := props.R.URL.Query()
 			login, err := svc.CompleteLogin(props.Ctx, model.OAuthCallback{
 				State:  query.Get("state"),
 				Issuer: query.Get("iss"),
 				Code:   query.Get("code"),
 				Error:  query.Get("error"),
-			}, sm.GetString(props.Ctx, sessionBrowserIDKey))
+			}, sm.GetString(props.Ctx, browserIDKey))
 			if err != nil {
 				return loginFailedPage(props, err)
 			}
 
-			sm.Remove(props.Ctx, sessionBrowserIDKey)
+			// A new token makes sure that nobody else can know the token of the signed-in session. Only do it now,
+			// because the old token stops working at once, and logins in other tabs need it until then.
+			if err := sm.RenewToken(props.Ctx); err != nil {
+				span := trace.SpanFromContext(props.Ctx)
+				span.RecordError(err)
+				if err := svc.Logout(props.Ctx, login.UserID, login.SessionID); err != nil {
+					span.RecordError(err)
+				}
+				return html.ErrorPage(props), err
+			}
+
+			sm.Remove(props.Ctx, browserIDKey)
 			sm.Put(props.Ctx, gluehttp.SessionUserIDKey, string(login.UserID))
 			sm.Put(props.Ctx, SessionOAuthSessionIDKey, string(login.SessionID))
 			http.Redirect(props.W, props.R, localPath(login.Redirect), http.StatusSeeOther)

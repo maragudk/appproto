@@ -47,14 +47,30 @@ func (d *Database) TakeOAuthRequest(ctx context.Context, state, browserID string
 }
 
 // CreateOAuthSession for an existing user. The timestamps are ignored.
+//
+// The error is [model.ErrorUserNotFound] if there is no such user, and [model.ErrorUserInactive] if the user isn't
+// active. An existing session is deleted when its user is deactivated.
 func (d *Database) CreateOAuthSession(ctx context.Context, s model.OAuthSession) error {
-	query := `
-		insert into oauth_sessions (
-			user_id, id, pds_url, auth_server_url, token_endpoint, revocation_endpoint, scopes, access_token,
-			refresh_token, auth_server_dpop_nonce, pds_dpop_nonce, dpop_private_key
-		) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-	return d.H.Exec(ctx, query, s.UserID, s.ID, s.PDSURL, s.AuthServerURL, s.TokenEndpoint, s.RevocationEndpoint,
-		s.Scopes, s.AccessToken, s.RefreshToken, s.AuthServerDPoPNonce, s.PDSDPoPNonce, s.DPoPPrivateKey)
+	return d.H.InTx(ctx, func(ctx context.Context, tx *sql.Tx) error {
+		var active bool
+		if err := tx.Get(ctx, &active, `select active from users where id = ?`, s.UserID); err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				return model.ErrorUserNotFound
+			}
+			return err
+		}
+		if !active {
+			return model.ErrorUserInactive
+		}
+
+		query := `
+			insert into oauth_sessions (
+				user_id, id, pds_url, auth_server_url, token_endpoint, revocation_endpoint, scopes, access_token,
+				refresh_token, auth_server_dpop_nonce, pds_dpop_nonce, dpop_private_key
+			) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+		return tx.Exec(ctx, query, s.UserID, s.ID, s.PDSURL, s.AuthServerURL, s.TokenEndpoint, s.RevocationEndpoint,
+			s.Scopes, s.AccessToken, s.RefreshToken, s.AuthServerDPoPNonce, s.PDSDPoPNonce, s.DPoPPrivateKey)
+	})
 }
 
 // GetOAuthSession of the given user. The error is [model.ErrorOAuthSessionNotFound] if there is no such session.
@@ -81,8 +97,8 @@ func (d *Database) OAuthSessionExists(ctx context.Context, userID model.UserID, 
 
 // UpdateOAuthSession with the tokens, nonces, and scopes of the given one. The rest of a session never changes.
 //
-// The error is [model.ErrorOAuthSessionNotFound] if there is no such session. It is never created, because then a
-// token refresh that overlaps with signing out would bring the session back.
+// The error is [model.ErrorOAuthSessionNotFound] if there is no such session. It is never created, so an update that
+// overlaps with a delete can't bring the session back.
 func (d *Database) UpdateOAuthSession(ctx context.Context, s model.OAuthSession) error {
 	query := `
 		update oauth_sessions set

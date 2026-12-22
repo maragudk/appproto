@@ -106,6 +106,7 @@ func TestLogin(t *testing.T) {
 		is.True(t, strings.Contains(body, `value=" &lt;not&gt; a handle"`), body)
 		is.True(t, strings.Contains(body, `name="redirect" value="/glitter"`), body)
 		is.Equal(t, 0, a.count(t, "oauth_requests"))
+		is.Equal(t, 0, a.count(t, "sessions"))
 	})
 
 	t.Run("shows the form again when the server can't be reached", func(t *testing.T) {
@@ -157,6 +158,7 @@ func TestLogin_callback(t *testing.T) {
 		is.True(t, strings.Contains(body, text), body)
 		is.True(t, strings.Contains(body, `href="/login"`), body)
 		is.True(t, !strings.Contains(body, "hunter2"), body)
+		is.True(t, !strings.Contains(body, "usefathom"), "someone else's script can read the state and the code")
 		is.Equal(t, 0, a.count(t, "users"))
 		is.Equal(t, 0, a.count(t, "oauth_sessions"))
 
@@ -178,6 +180,20 @@ func TestLogin_callback(t *testing.T) {
 
 		refused(t, a, url.Values{"state": {"unknown"}, "iss": {"https://example.com"}, "code": {"code"}}, http.StatusBadRequest, expired)
 		refused(t, a, url.Values{}, http.StatusBadRequest, expired)
+		is.Equal(t, 0, a.count(t, "sessions"))
+	})
+
+	t.Run("leaves a login in another tab alone when one is refused", func(t *testing.T) {
+		n := atprototest.NewNetwork(t)
+		a := newApp(t, n)
+		first, second := start(t, n, a), start(t, n, a)
+		var before, after string
+		is.NotError(t, a.db.H.Get(t.Context(), &before, `select token from sessions`))
+
+		refused(t, a, first, http.StatusBadGateway, failed)
+		is.NotError(t, a.db.H.Get(t.Context(), &after, `select token from sessions`))
+		is.Equal(t, before, after)
+		refused(t, a, second, http.StatusBadGateway, failed)
 	})
 
 	t.Run("refuses a state that was already used", func(t *testing.T) {

@@ -60,8 +60,8 @@ func (s *Session) call(ctx context.Context, name string, cb func(ctx context.Con
 		err = cb(ctx, s.session.APIClient())
 		after, _ := s.session.GetHostAccessData()
 
-		// The SDK reads the access token twice for a call, to send it and to sign a proof for it. If another call
-		// refreshes it in between, the PDS turns the call away without processing it, so it's safe to call again.
+		// A call that overlaps with a token refresh can go out with one access token and a proof for the other. The PDS
+		// turns it away without processing it, so it's safe to call again.
 		if !isTokenProofMismatch(err) || before == after {
 			break
 		}

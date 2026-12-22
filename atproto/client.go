@@ -1,6 +1,6 @@
 // Package atproto signs users in with their AT Protocol accounts, and calls their PDSes on their behalf.
 //
-// The underlying SDK stays inside this package. Everything else gets and gives the app's own types and errors.
+// The exported API has only the app's own types and errors, and none from the SDK underneath.
 package atproto
 
 import (
@@ -57,11 +57,10 @@ type sessionStore interface {
 // Only one process can use a session store at a time. Refresh tokens are single-use, and what keeps two requests from
 // spending the same one is that the Client has at most one live session in memory for each session in the store.
 type Client struct {
-	app     *oauth.ClientApp
-	baseURL string
-	name    string
-	store   sessionStore
-	tracer  trace.Tracer
+	app    *oauth.ClientApp
+	name   string
+	store  sessionStore
+	tracer trace.Tracer
 
 	mu sync.Mutex
 	// sessions in use. The pointers are weak, so that an entry lives for exactly as long as something uses the session.
@@ -118,7 +117,6 @@ func NewClient(opts NewClientOptions) (*Client, error) {
 
 	return &Client{
 		app:      app,
-		baseURL:  strings.TrimSuffix(opts.BaseURL, "/"),
 		name:     opts.AppName,
 		store:    opts.Store,
 		tracer:   otel.Tracer("app/atproto"),
@@ -145,7 +143,7 @@ func newConfig(opts NewClientOptions) (oauth.ClientConfig, error) {
 		return oauth.ClientConfig{}, errors.Newf("signing in at base URL %q needs a private key in OAUTH_PRIVATE_KEY and "+
 			"a name for it in OAUTH_KEY_ID, generate a key with: goat key generate -t P-256", opts.BaseURL)
 	}
-	if u.Scheme != "https" || u.Port() != "" || strings.TrimSuffix(u.Path, "/") != "" || u.RawQuery != "" || u.User != nil {
+	if u.Scheme != "https" || u.Port() != "" || strings.TrimSuffix(u.Path, "/") != "" || strings.ContainsAny(opts.BaseURL, "?#") || u.User != nil {
 		return oauth.ClientConfig{}, errors.Newf("base URL %q must be https, and have only a host name, for signing in to work", opts.BaseURL)
 	}
 
@@ -180,9 +178,10 @@ func (c *Client) MaxSessionAge() time.Duration {
 // ClientMetadata is the JSON document to serve at /oauth-client-metadata.json for a confidential client.
 func (c *Client) ClientMetadata() any {
 	m := c.app.Config.ClientMetadata()
+	origin := strings.TrimSuffix(m.ClientID, "/oauth-client-metadata.json")
 	m.ClientName = &c.name
-	m.ClientURI = &c.baseURL
-	m.JWKSURI = new(c.baseURL + "/oauth/jwks.json")
+	m.ClientURI = &origin
+	m.JWKSURI = new(origin + "/oauth/jwks.json")
 	return m
 }
 
@@ -206,7 +205,8 @@ func (c *Client) StartLogin(ctx context.Context, identifier string) (redirectURL
 	isServer := strings.HasPrefix(identifier, "https://")
 	if isServer {
 		u, err := url.Parse(identifier)
-		if err != nil || u.Hostname() == "" || u.Port() != "" || u.User != nil || strings.Trim(u.Path, "/") != "" {
+		if err != nil || u.Hostname() == "" || u.Port() != "" || u.User != nil || strings.Trim(u.Path, "/") != "" ||
+			strings.ContainsAny(identifier, "?#") {
 			return "", r, errors.Wrap(model.ErrorAccountNotFound, "not a server URL")
 		}
 		identifier = "https://" + strings.ToLower(u.Hostname())
@@ -217,7 +217,7 @@ func (c *Client) StartLogin(ctx context.Context, identifier string) (redirectURL
 	redirectURL, r, err = c.startLogin(ctx, identifier)
 	if !isServer && isUnresolvedHandle(err) {
 		// The host name of a server looks just like a handle.
-		if redirectURL, r, serverErr := c.startLogin(ctx, "https://"+identifier); serverErr == nil {
+		if redirectURL, r, serverErr := c.startLogin(ctx, "https://"+strings.ToLower(identifier)); serverErr == nil {
 			span.SetAttributes(attribute.String("oauth.auth_server", r.AuthServerURL))
 			return redirectURL, r, nil
 		}
@@ -279,22 +279,24 @@ func (c *Client) CompleteLogin(ctx context.Context, callback model.OAuthCallback
 	if callback.Issuer != r.AuthServerURL && (callback.Error == "" || callback.Issuer != "") {
 		return s, nil, model.ErrorIssuerMismatch
 	}
+	// An authorization server can put anything in an error, including what it was sent.
+	secrets := []string{r.State, r.PKCEVerifier, callback.State, callback.Code}
 	switch {
 	case callback.Error == "access_denied":
 		return s, nil, model.ErrorLoginDenied
 	case callback.Error != "":
-		return s, nil, errors.Wrap(model.ErrorTokenExchange, "authorization server answered with error %q", callback.Error)
+		return s, nil, errors.Wrap(model.ErrorTokenExchange, "authorization server answered with error %q", redact(callback.Error, secrets...))
 	}
 
 	// The SDK checks that the tokens are for the account the sign-in was started for, or, if it was started with a
 	// server, that the server is the authorization server of the account that the tokens are for.
 	app, store := c.withFlowStore(flowStore{request: fromRequest(r)})
-	if _, err := app.ProcessCallback(ctx, url.Values{"state": {r.State}, "iss": {callback.Issuer}, "code": {callback.Code}}); err != nil {
-		return s, nil, errors.Wrap(model.ErrorTokenExchange, "%v", err)
+	if _, err := app.ProcessCallback(ctx, url.Values{"state": {callback.State}, "iss": {callback.Issuer}, "code": {callback.Code}}); err != nil {
+		return s, nil, errors.Wrap(model.ErrorTokenExchange, "%v", redact(err.Error(), secrets...))
 	}
 
 	s = toSession(store.session)
-	// The SDK uses the state as the session ID. The state is secret and the session ID isn't, so they can't be the same.
+	// The session comes with the state as its ID. The state is secret and the ID of a session isn't, so it gets another.
 	s.ID = model.OAuthSessionID(rand.Text())
 	span.SetAttributes(attribute.String("user.did", string(s.UserID)), attribute.String("oauth.scopes", s.Scopes))
 
@@ -305,7 +307,7 @@ func (c *Client) CompleteLogin(ctx context.Context, callback model.OAuthCallback
 
 	ident, err := app.Dir.LookupDID(ctx, syntax.DID(s.UserID))
 	if err != nil {
-		// The SDK has just looked up the same DID, so this is very unlikely, and no reason to turn the user away.
+		// The user has proven who they are, and the handle is only for show, so this is no reason to turn them away.
 		span.RecordError(errors.Wrap(err, "error looking up handle"))
 		return s, nil, nil
 	}
@@ -327,7 +329,7 @@ func (c *Client) Revoke(ctx context.Context, s model.OAuthSession) {
 	c.revoke(ctx, session)
 }
 
-// revoke the session's tokens, even if the context is cancelled, so that a user who closes the browser is signed out.
+// revoke the session's tokens, for up to 10 seconds, even if the context is cancelled.
 func (c *Client) revoke(ctx context.Context, session *oauth.ClientSession) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 	defer cancel()
@@ -376,14 +378,18 @@ func (c *Client) Session(ctx context.Context, userID model.UserID, id model.OAut
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
+	// The store decides whether there is a session, also when it's in memory, because it can be deleted there directly.
+	stored, err := c.store.GetOAuthSession(ctx, userID, id)
+	if err != nil {
+		if errors.Is(err, model.ErrorOAuthSessionNotFound) {
+			delete(c.sessions, key)
+		}
+		return nil, errors.Wrap(err, "error getting OAuth session")
+	}
+
 	if session := c.sessions[key].Value(); session != nil {
 		span.SetAttributes(attribute.Bool("oauth.session_in_use", true))
 		return &Session{client: c, key: key, session: session}, nil
-	}
-
-	stored, err := c.store.GetOAuthSession(ctx, userID, id)
-	if err != nil {
-		return nil, errors.Wrap(err, "error getting OAuth session")
 	}
 
 	session, err := c.resume(ctx, stored)
@@ -395,35 +401,39 @@ func (c *Client) Session(ctx context.Context, userID model.UserID, id model.OAut
 		return nil, errors.Wrap(model.ErrorOAuthSessionNotFound, "%v", err)
 	}
 
+	session.PersistSessionCallback = c.persist(stored.AccessToken)
 	c.sessions[key] = weak.Make(session)
 	runtime.AddCleanup(session, c.dropUnused, key)
 	return &Session{client: c, key: key, session: session}, nil
 }
 
-// resume a session, which doesn't use the network or the store. Changes to its tokens and nonces go to the store.
+// resume a session, which doesn't use the network or the store. Changes to its tokens and nonces stay in memory.
 func (c *Client) resume(ctx context.Context, s model.OAuthSession) (*oauth.ClientSession, error) {
 	app, _ := c.withFlowStore(flowStore{session: fromSession(s)})
 	session, err := app.ResumeSession(ctx, syntax.DID(s.UserID), string(s.ID))
-	if err != nil {
-		return nil, errors.Wrap(err, "error resuming OAuth session")
-	}
+	return session, errors.Wrap(err, "error resuming OAuth session")
+}
 
-	accessToken := s.AccessToken
-	// The SDK holds the session's lock when it calls this, so the calls never overlap.
-	session.PersistSessionCallback = func(ctx context.Context, data *oauth.ClientSessionData) {
+// persist changes to the tokens and nonces of a session in the store, given the access token that is there now.
+//
+// The calls for one session must not overlap, or older tokens could end up on top of newer ones.
+func (c *Client) persist(accessToken string) oauth.PersistSessionCallback {
+	return func(ctx context.Context, data *oauth.ClientSessionData) {
 		span := trace.SpanFromContext(ctx)
 		if data.AccessToken != accessToken {
 			accessToken = data.AccessToken
 			span.SetAttributes(attribute.Bool("oauth.session_refreshed", true))
 		}
 
-		// The old refresh token is spent, so the new one must be stored, even if the caller has gone away.
+		// The old refresh token is spent, so the new one must be stored, even if the context is cancelled.
 		err := c.store.UpdateOAuthSession(context.WithoutCancel(ctx), toSession(data))
 		if err != nil && !errors.Is(err, model.ErrorOAuthSessionNotFound) {
-			span.RecordError(errors.Wrap(err, "error storing refreshed OAuth session"))
+			// The session still works for as long as it's in memory, and the next change is another chance to store
+			// it. Without one, the user has to sign in again.
+			span.RecordError(err)
+			span.SetStatus(codes.Error, "error storing refreshed OAuth session")
 		}
 	}
-	return session, nil
 }
 
 // forget a session, both in the store and in memory, even if the context is cancelled.
@@ -446,6 +456,16 @@ func (c *Client) dropUnused(key sessionKey) {
 	if session, ok := c.sessions[key]; ok && session.Value() == nil {
 		delete(c.sessions, key)
 	}
+}
+
+// redact the secrets that are in the text. Empty ones are skipped.
+func redact(text string, secrets ...string) string {
+	for _, secret := range secrets {
+		if secret != "" {
+			text = strings.ReplaceAll(text, secret, "REDACTED")
+		}
+	}
+	return text
 }
 
 // endSpan after recording the error on it, if there is one. What a user decides or mistypes isn't an error.

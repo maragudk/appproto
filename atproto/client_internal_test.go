@@ -10,6 +10,7 @@ import (
 	"maragu.dev/is"
 
 	"app/model"
+	"app/sqlite"
 	"app/sqlitetest"
 )
 
@@ -25,15 +26,36 @@ func TestCheckScopes(t *testing.T) {
 }
 
 func TestClient_Session_instances(t *testing.T) {
-	t.Run("has one live session in memory however many ask for it, and none when nobody uses it", func(t *testing.T) {
+	const userID = model.UserID("did:plc:nobodyhomenobodyhomenobo")
+
+	setup := func(t *testing.T) (*Client, *sqlite.Database) {
+		t.Helper()
+
 		db := sqlitetest.NewDatabase(t)
 		c, err := NewClient(NewClientOptions{BaseURL: "http://127.0.0.1:8080", Store: db})
 		is.NotError(t, err)
-		user, err := db.SaveUser(t.Context(), "did:plc:nobodyhomenobodyhomenobo", nil)
+		_, err = db.SaveUser(t.Context(), userID, nil)
 		is.NotError(t, err)
 		key, err := atcrypto.GeneratePrivateKeyP256()
 		is.NotError(t, err)
-		is.NotError(t, db.CreateOAuthSession(t.Context(), model.OAuthSession{UserID: user.ID, ID: "session-1", DPoPPrivateKey: key.Multibase()}))
+		is.NotError(t, db.CreateOAuthSession(t.Context(), model.OAuthSession{UserID: userID, ID: "session-1", DPoPPrivateKey: key.Multibase()}))
+		return c, db
+	}
+
+	t.Run("doesn't give out a session that is gone from the store, even if it's in use", func(t *testing.T) {
+		c, db := setup(t)
+		session, err := c.Session(t.Context(), userID, "session-1")
+		is.NotError(t, err)
+		is.NotError(t, db.DeleteOAuthSession(t.Context(), userID, "session-1"))
+
+		_, err = c.Session(t.Context(), userID, "session-1")
+		is.Error(t, model.ErrorOAuthSessionNotFound, err)
+		is.Equal(t, 0, c.liveSessions())
+		runtime.KeepAlive(session)
+	})
+
+	t.Run("has one live session in memory however many ask for it, and none when nobody uses it", func(t *testing.T) {
+		c, _ := setup(t)
 
 		func() {
 			sessions := make([]*Session, 50)
@@ -41,7 +63,7 @@ func TestClient_Session_instances(t *testing.T) {
 			var wg sync.WaitGroup
 			for i := range sessions {
 				wg.Go(func() {
-					sessions[i], errs[i] = c.Session(t.Context(), user.ID, "session-1")
+					sessions[i], errs[i] = c.Session(t.Context(), userID, "session-1")
 				})
 			}
 			wg.Wait()

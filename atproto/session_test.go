@@ -1,6 +1,7 @@
 package atproto_test
 
 import (
+	"strings"
 	"sync"
 	"testing"
 
@@ -11,9 +12,9 @@ import (
 	"app/sqlitetest"
 )
 
-const getSession = "com.atproto.server.getSession"
-
 func TestSession_Get(t *testing.T) {
+	const getSession = "com.atproto.server.getSession"
+
 	t.Run("calls the user's PDS as the user", func(t *testing.T) {
 		n := atprototest.NewNetwork(t)
 		c, s := loginAndSave(t, n, sqlitetest.NewDatabase(t))
@@ -59,6 +60,9 @@ func TestSession_Get(t *testing.T) {
 		stored, err := db.GetOAuthSession(t.Context(), s.UserID, s.ID)
 		is.NotError(t, err)
 		is.True(t, stored.RefreshToken != s.RefreshToken, "never refreshed")
+		// The same OAuth client, but with nothing in memory, has only what's in the store.
+		callback := toMap(t, c.ClientMetadata())["redirect_uris"].([]any)[0].(string)
+		c = newClient(t, n, db, strings.TrimSuffix(callback, "/oauth/callback"))
 		session, err := c.Session(t.Context(), s.UserID, s.ID)
 		is.NotError(t, err)
 		is.NotError(t, session.Refresh(t.Context()))

@@ -23,7 +23,7 @@ func InjectHTTPRouter(log *slog.Logger, svc *service.Fat, client oauthClient) fu
 	}
 }
 
-// InjectHTTPLogout adds the route for signing out, which isn't behind the middleware of the other routes.
+// InjectHTTPLogout adds the route for signing out.
 func InjectHTTPLogout(svc *service.Fat, client oauthClient) func(*Router) {
 	return func(r *Router) {
 		Logout(r, svc, r.SM, client)

@@ -113,8 +113,8 @@ func startOnNetwork(ctx context.Context, log *slog.Logger, eg app.Goer, network 
 		SecureCookie:       env.GetBoolOrDefault("SECURE_COOKIE", true),
 		SessionStore:       store,
 		UserActiveChecker:  db,
-		// Signing in and out waits for servers that users pick, for up to 20 seconds.
-		WriteTimeout: 30 * time.Second,
+		// Signing in waits for servers that users pick, and has a page for when they are too slow, which needs time too.
+		WriteTimeout: 45 * time.Second,
 	})
 
 	eg.Go(func() error {

@@ -1,6 +1,8 @@
 package html_test
 
 import (
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"regexp"
 	"strings"
@@ -24,6 +26,17 @@ func TestPage(t *testing.T) {
 		want := `data-init="console.log(&#39;Datastar loaded&#39;)"`
 
 		is.True(t, strings.Contains(render(t), want), "no "+want)
+	})
+
+	t.Run("loads the Fathom script, except on the OAuth callback, which has secrets in its URL", func(t *testing.T) {
+		is.True(t, strings.Contains(render(t), "cdn.usefathom.com"))
+
+		for path, expected := range map[string]bool{"/": true, "/login": true, "/oauth/callback?code=hunter2": false} {
+			var b strings.Builder
+			props := html.PageProps{R: httptest.NewRequest(http.MethodGet, path, nil)}
+			is.NotError(t, html.Page(props).Render(&b))
+			is.Equal(t, expected, strings.Contains(b.String(), "cdn.usefathom.com"), path)
+		}
 	})
 }
 

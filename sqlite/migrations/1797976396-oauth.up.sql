@@ -6,7 +6,7 @@ create table oauth_requests (
   state text primary key,
   created text not null default (strftime('%Y-%m-%dT%H:%M:%fZ')),
   updated text not null default (strftime('%Y-%m-%dT%H:%M:%fZ')),
-  -- A random value that is also in the cookie session of the browser that started the sign-in.
+  -- A random value that only the browser that started the sign-in can present.
   browser_id text not null check ( browser_id != '' ),
   -- The local path to send the user to afterwards.
   redirect text not null check ( redirect glob '/*' ),
@@ -54,3 +54,9 @@ create trigger oauth_sessions_updated_timestamp after update on oauth_sessions b
 end;
 
 create index oauth_sessions_refreshed_idx on oauth_sessions (refreshed);
+
+-- A user who isn't active has no sessions, however they were deactivated. This throws the tokens away, but it can't
+-- revoke them at the authorization server.
+create trigger users_deactivated_delete_oauth_sessions after update of active on users when new.active = 0 begin
+  delete from oauth_sessions where user_id = new.id;
+end;

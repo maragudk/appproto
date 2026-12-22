@@ -14,8 +14,8 @@ import (
 // flowStore is an [oauth.ClientAuthStore] for one step of one flow. It gives the SDK the request or session that the
 // step starts from, and keeps the one that the step results in.
 //
-// The SDK's own steps don't fit with writing directly to a database. It ignores errors from saving a request, doesn't
-// know about browsers and redirects, and saves a session before anyone can check whether the user may sign in.
+// It's in memory, and not in a database, because an [oauth.ClientAuthStore] has no place for everything that belongs to
+// a request, and because a session must not be stored before it's clear whether the user may sign in.
 type flowStore struct {
 	request *oauth.AuthRequestData
 	session *oauth.ClientSessionData
