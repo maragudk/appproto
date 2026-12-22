@@ -94,7 +94,7 @@ type NewClientOptions struct {
 	// Required for a confidential client.
 	//
 	// There is only one key, and no way to rotate it. An authorization server ties a session to the key it was started
-	// with, so replacing the key ends every session the next time it's used, which signs every user out.
+	// with, so replacing the key ends every session the next time its tokens are refreshed, which signs every user out.
 	PrivateKey string
 	Store      sessionStore
 }
@@ -166,6 +166,15 @@ func newConfig(opts NewClientOptions) (oauth.ClientConfig, error) {
 // Confidential is false for a localhost development client.
 func (c *Client) Confidential() bool {
 	return c.app.Config.IsConfidential()
+}
+
+// MaxSessionAge is how long a session lasts without a token refresh, from the OAuth specification for AT Protocol.
+// Authorization servers can end sessions sooner.
+func (c *Client) MaxSessionAge() time.Duration {
+	if c.Confidential() {
+		return 180 * 24 * time.Hour
+	}
+	return 14 * 24 * time.Hour
 }
 
 // ClientMetadata is the JSON document to serve at /oauth-client-metadata.json for a confidential client.
@@ -439,9 +448,9 @@ func (c *Client) dropUnused(key sessionKey) {
 	}
 }
 
-// endSpan after recording the error on it, if there is one.
+// endSpan after recording the error on it, if there is one. What a user decides or mistypes isn't an error.
 func endSpan(span trace.Span, err error) {
-	if err != nil {
+	if err != nil && !errors.Is(err, model.ErrorLoginDenied) && !errors.Is(err, model.ErrorAccountNotFound) {
 		span.RecordError(err)
 		span.SetStatus(codes.Error, fmt.Sprint(err))
 	}

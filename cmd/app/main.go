@@ -15,6 +15,7 @@ import (
 	"maragu.dev/glue/sql"
 	"maragu.dev/glue/sqlitestore"
 
+	"app/atproto"
 	"app/html"
 	"app/http"
 	"app/jobs"
@@ -27,6 +28,12 @@ func main() {
 }
 
 func start(ctx context.Context, log *slog.Logger, eg app.Goer) error {
+	return startOnNetwork(ctx, log, eg, nil)
+}
+
+// startOnNetwork is start with another AT Protocol network than the public one, for tests. There is no way to set it
+// from outside the program, because the public one comes with protections against server-side request forgery.
+func startOnNetwork(ctx context.Context, log *slog.Logger, eg app.Goer, network *atproto.Network) error {
 	databaseLog := log.With("component", "sql.Database")
 
 	jobTimeout := env.GetDurationOrDefault("JOB_QUEUE_TIMEOUT", 10*time.Second)
@@ -72,10 +79,22 @@ func start(ctx context.Context, log *slog.Logger, eg app.Goer) error {
 		Log: log.With("component", "jobs"),
 	})
 
+	client, err := atproto.NewClient(atproto.NewClientOptions{
+		AppName:    env.GetStringOrDefault("APP_NAME", "app"),
+		BaseURL:    baseURL,
+		KeyID:      env.GetStringOrDefault("OAUTH_KEY_ID", ""),
+		Network:    network,
+		PrivateKey: env.GetStringOrDefault("OAUTH_PRIVATE_KEY", ""),
+		Store:      db,
+	})
+	if err != nil {
+		return errors.Wrap(err, "error creating OAuth client")
+	}
+
 	svc := service.NewFat(service.NewFatOptions{
 		Log: log.With("component", "service.Fat"),
 	})
-	service.Setup(svc, db)
+	service.Setup(svc, db, client)
 
 	store, err := sqlitestore.New(ctx, db.H.DB.DB)
 	if err != nil {
@@ -87,12 +106,15 @@ func start(ctx context.Context, log *slog.Logger, eg app.Goer) error {
 		BaseURL:            baseURL,
 		CSP:                http.CSP(env.GetBoolOrDefault("CSP_ALLOW_UNSAFE_INLINE", false), env.GetBoolOrDefault("CSP_ALLOW_UNSAFE_EVAL", false)),
 		HTMLPage:           html.Page,
-		HTTPRouterInjector: http.InjectHTTPRouter(log, svc),
+		HTTPLogoutInjector: http.InjectHTTPLogout(svc, client),
+		HTTPRouterInjector: http.InjectHTTPRouter(log, svc, client),
 		Log:                log.With("component", "http.Server"),
 		PermissionsGetter:  db,
 		SecureCookie:       env.GetBoolOrDefault("SECURE_COOKIE", true),
 		SessionStore:       store,
 		UserActiveChecker:  db,
+		// Signing in and out waits for servers that users pick, for up to 20 seconds.
+		WriteTimeout: 30 * time.Second,
 	})
 
 	eg.Go(func() error {
@@ -102,6 +124,22 @@ func start(ctx context.Context, log *slog.Logger, eg app.Goer) error {
 	eg.Go(func() error {
 		runner.Start(ctx)
 		return nil
+	})
+
+	eg.Go(func() error {
+		ticker := time.NewTicker(time.Hour)
+		defer ticker.Stop()
+		for {
+			if err := svc.DeleteStaleOAuth(ctx); err != nil && ctx.Err() == nil {
+				log.ErrorContext(ctx, "Error deleting stale OAuth requests and sessions", "error", err)
+			}
+
+			select {
+			case <-ctx.Done():
+				return nil
+			case <-ticker.C:
+			}
+		}
 	})
 
 	return nil

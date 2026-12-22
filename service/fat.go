@@ -9,6 +9,7 @@ import (
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/trace"
 
+	"app/atproto"
 	"app/model"
 	"app/sqlite"
 )
@@ -26,7 +27,12 @@ type Fat struct {
 	log    *slog.Logger
 	tracer trace.Tracer
 
-	getUser func(ctx context.Context, id model.UserID) (model.User, error)
+	completeLogin      func(ctx context.Context, callback model.OAuthCallback, browserID string) (model.Login, error)
+	deleteStaleOAuth   func(ctx context.Context) error
+	getUser            func(ctx context.Context, id model.UserID) (model.User, error)
+	logout             func(ctx context.Context, userID model.UserID, id model.OAuthSessionID) error
+	oauthSessionExists func(ctx context.Context, userID model.UserID, id model.OAuthSessionID) (bool, error)
+	startLogin         func(ctx context.Context, identifier, browserID, redirect string) (string, error)
 }
 
 // NewFatOptions is the configuration a [Fat] carries whatever it ends up wired to. The capabilities
@@ -54,8 +60,13 @@ func NewFat(opts NewFatOptions) *Fat {
 // The wiring functions it calls are the list of what each operation actually depends on. A new
 // capability becomes a parameter here even before any operation wires it, so the first operation to
 // need it finds it already plumbed.
-func Setup(f *Fat, db *sqlite.Database) {
+func Setup(f *Fat, db *sqlite.Database, client *atproto.Client) {
+	CompleteLogin(f, db, client)
+	DeleteStaleOAuth(f, db, client)
 	GetUser(f, db)
+	Logout(f, client)
+	OAuthSessionExists(f, db)
+	StartLogin(f, db, client)
 }
 
 // userGetter is the store a user is read from.
