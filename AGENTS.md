@@ -11,6 +11,15 @@ Start the app with `make watch`. This watches for file changes and automatically
 You can access the app in a browser using your "playwright-cli" skill. Each checkout gets its own port, so find the URL in the "Starting server" line in `app.log`.
 You can access the SQLite database directly using `sqlite3 app.db`. ALWAYS run `pragma foreign_keys = 1;` as the first statement after connecting.
 
+### Local test network
+
+Tests that talk to the AT Protocol network use a local PLC directory and PDS in Docker. Docker Desktop's command is at `~/.docker/bin/docker`, which isn't always on the PATH, but the Makefile finds it there.
+
+- `make testnet-up` starts it, `make testnet-down` stops it and deletes its data, and `make testnet-addresses` prints where it listens. Each checkout gets its own network and ports.
+- `make test` starts it if needed. `go test -short ./...` skips the tests that need it. Go caches test results without looking at the network, so add `-count=1` when you run `go test` yourself.
+- In a test, get it with `atprototest.NewNetwork(t)`, and call `CreateAccount(t)` on that for a fresh account.
+- The app doesn't need it to start.
+
 ## Memory
 
 Agent memory for this project. Use the `memory` skill before adding, changing, or removing entries.

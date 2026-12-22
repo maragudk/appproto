@@ -1,0 +1,59 @@
+# A local atproto network for tests: a PLC directory and a PDS in one container, and a TLS proxy in front.
+#
+# To run more than one on a machine, give each its own project name and host ports, with COMPOSE_PROJECT_NAME,
+# TESTNET_HTTP_PORT, and TESTNET_HTTPS_PORT.
+services:
+  testnet:
+    build:
+      context: testnet
+      target: testnet
+      # Without this, every build makes a new image and leaves the previous one behind.
+      provenance: false
+    init: true
+    # No public name resolves in the container, so nothing in it can look up plc.directory, a relay,
+    # or any other public service. It needs none.
+    dns: 127.0.0.1
+    # Everything the servers store is in memory, and is gone when the container stops.
+    read_only: true
+    tmpfs: /tmp
+    healthcheck:
+      test: ["CMD", "node", "healthcheck.mjs"]
+      start_period: 60s
+      start_interval: 500ms
+      interval: 10s
+      timeout: 5s
+      retries: 3
+
+  caddy:
+    build:
+      context: testnet
+      target: caddy
+      provenance: false
+    depends_on:
+      testnet:
+        condition: service_healthy
+    # The healthcheck reaches the proxy under the name it serves.
+    extra_hosts:
+      - "pds.localhost:127.0.0.1"
+    # Anyone can create an account on the PDS, so only publish the ports on this machine.
+    ports:
+      - "127.0.0.1:${TESTNET_HTTPS_PORT:-31443}:443"
+      - "127.0.0.1:${TESTNET_HTTP_PORT:-31080}:8080"
+    # The CA is in memory too, so each start makes a new one.
+    read_only: true
+    tmpfs:
+      - /config
+      - /data
+    # Goes through the proxy to both servers, so the network is only healthy once a client can use it.
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - >-
+          wget -q -O /dev/null --no-check-certificate https://pds.localhost/xrpc/_health &&
+          wget -q -O /dev/null http://127.0.0.1:8080/_health &&
+          wget -q -O /dev/null http://127.0.0.1:8080/root.crt
+      start_period: 60s
+      start_interval: 500ms
+      interval: 10s
+      timeout: 5s
+      retries: 3

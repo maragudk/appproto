@@ -1,0 +1,30 @@
+{
+  "name": "app-testnet",
+  "private": true,
+  "type": "module",
+  "devDependencies": {
+    "@atproto/dev-env": "0.10.2"
+  },
+  "allowScripts": {
+    "better-sqlite3@12.11.1": true,
+    "protobufjs": false,
+    "sharp": false
+  },
+  "overrides": {
+    "@atproto/aws": {
+      "@aws-sdk/s3-request-presigner@3.879.0": "3.1195.0"
+    },
+    "@atproto/bsky": {
+      "sharp@0.33": "0.35.6"
+    },
+    "@atproto/pds": {
+      "nodemailer@6": "10.6.10"
+    },
+    "@connectrpc/connect-node": {
+      "undici@5": "6.29.2"
+    },
+    "@did-plc/server": {
+      "kysely@0.23": "0.29.10"
+    }
+  }
+}
