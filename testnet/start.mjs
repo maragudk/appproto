@@ -17,6 +17,6 @@ const shutdown = async () => {
 process.once('SIGINT', shutdown)
 process.once('SIGTERM', shutdown)
 
-// The PDS answers requests slightly before the network is fully set up. This file says that it is.
+// Says that the network is fully set up, which an answer from one of its servers doesn't.
 await writeFile('/tmp/ready', '')
 console.log(`ready: PLC ${network.plc.url}, PDS ${network.pds.ctx.cfg.service.publicUrl}`)

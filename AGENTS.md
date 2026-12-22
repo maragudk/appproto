@@ -16,7 +16,7 @@ You can access the SQLite database directly using `sqlite3 app.db`. ALWAYS run `
 Tests that talk to the AT Protocol network use a local PLC directory and PDS in Docker. Docker Desktop's command is at `~/.docker/bin/docker`, which isn't always on the PATH, but the Makefile finds it there.
 
 - `make testnet-up` starts it, `make testnet-down` stops it and deletes its data, and `make testnet-addresses` prints where it listens. Each checkout gets its own network and ports.
-- `make test` starts it if needed. `go test -short ./...` skips the tests that need it.
+- `make test` starts it if needed. `go test -short ./...` skips the tests that need it. Go caches test results without looking at the network, so add `-count=1` when you run `go test` yourself.
 - In a test, get it with `atprototest.NewNetwork(t)`, and call `CreateAccount(t)` on that for a fresh account.
 - The app doesn't need it to start.
 

@@ -1,7 +1,7 @@
 # A local atproto network for tests: a PLC directory and a PDS in one container, and a TLS proxy in front.
 #
-# The Makefile's testnet targets give each checkout its own project name and host ports. The default
-# ports are for a plain "docker compose up", as in CI.
+# To run more than one on a machine, give each its own project name and host ports, with COMPOSE_PROJECT_NAME,
+# TESTNET_HTTP_PORT, and TESTNET_HTTPS_PORT.
 services:
   testnet:
     build:

@@ -63,6 +63,7 @@ func NewNetwork(t *testing.T) *Network {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(n.Client.CloseIdleConnections)
 	return n
 }
 
@@ -114,12 +115,13 @@ func (n *Network) CreateAccount(t *testing.T) Account {
 
 // candidates for the ports of the network in the given repository root, in the order to try them.
 func candidates(root string) []ports {
-	return []ports{
-		// The Makefile gives each checkout its own ports.
-		{http: port.Hash(root, "testnet-http"), https: port.Hash(root, "testnet-https")},
-		// The defaults in the compose file, for a network started without the Makefile, as in CI.
-		{http: 31080, https: 31443},
+	candidates := []ports{{http: port.Hash(root, "testnet-http"), https: port.Hash(root, "testnet-https")}}
+	// The defaults in the compose file are the same in every checkout, so another checkout's network can be there,
+	// except on a CI machine, which has only one checkout.
+	if os.Getenv("CI") == "true" {
+		candidates = append(candidates, ports{http: 31080, https: 31443})
 	}
+	return candidates
 }
 
 // connect to the first network that listens on one of the given choices of ports, and check its health.
