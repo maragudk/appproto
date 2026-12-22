@@ -11,7 +11,6 @@ import (
 	comatproto "github.com/bluesky-social/indigo/api/atproto"
 	"github.com/bluesky-social/indigo/atproto/atclient"
 	"github.com/bluesky-social/indigo/atproto/auth/oauth"
-	"github.com/bluesky-social/indigo/atproto/identity"
 	"github.com/bluesky-social/indigo/atproto/syntax"
 	"maragu.dev/is"
 
@@ -23,7 +22,7 @@ func TestNetwork_CreateAccount(t *testing.T) {
 		n := atprototest.NewNetwork(t)
 		account := n.CreateAccount(t)
 
-		dir := newDirectory(n)
+		dir := n.NewDirectory()
 
 		// Both lookups verify the handle in both directions.
 		ident, err := dir.LookupHandle(t.Context(), account.Handle)
@@ -79,7 +78,7 @@ func TestNewNetwork_OAuth(t *testing.T) {
 		app := oauth.NewClientApp(&config, oauth.NewMemStore())
 		app.Client = n.Client
 		app.Resolver.Client = n.Client
-		app.Dir = newDirectory(n)
+		app.Dir = n.NewDirectory()
 
 		redirectURL, err := app.StartAuthFlow(t.Context(), account.Handle.String())
 		is.NotError(t, err)
@@ -133,18 +132,6 @@ func TestNewNetwork_Spaces(t *testing.T) {
 		is.NotError(t, err)
 		is.True(t, strings.HasPrefix(space.String(), "at:space/"+account.DID.String()+"/com.example.space.garden/"))
 	})
-}
-
-// newDirectory that resolves identities on the network. It looks up handles over HTTPS only, because no DNS server
-// knows them.
-func newDirectory(n *atprototest.Network) identity.Directory {
-	dir := identity.NewBaseDirectory(
-		identity.WithPLCURL(n.PLCURL),
-		identity.WithHTTPClient(n.Client),
-		identity.WithPLCClient(n.Client),
-	)
-	dir.SkipDNSDomainSuffixes = []string{".test"}
-	return dir
 }
 
 func getJSON(t *testing.T, n *atprototest.Network, url string, v any) {
