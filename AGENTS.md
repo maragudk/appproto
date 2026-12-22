@@ -19,6 +19,20 @@ Tests that talk to the AT Protocol network use a local PLC directory and PDS in 
 - `make test` starts it if needed. `go test -short ./...` skips the tests that need it. Go caches test results without looking at the network, so add `-count=1` when you run `go test` yourself.
 - In a test, get it with `atprototest.NewNetwork(t)`, and call `CreateAccount(t)` on that for a fresh account.
 - The app doesn't need it to start.
+- Some of the tests drive a browser, which you get with `NewBrowser(t)` on the network. They use Chrome or Chromium from where it's usually installed, or the binary in the `CHROME_PATH` environment variable. Playwright's builds, under `~/Library/Caches/ms-playwright` on a Mac, work.
+
+### Signing in
+
+Users sign in with OAuth, with any account on the AT Protocol network. All use of the OAuth SDK is in the `atproto` package. What kind of OAuth client the app is depends on `BASE_URL`.
+
+- **On `localhost` or `127.0.0.1`**, which is the default, it's a localhost development client, which needs no configuration. The authorization server sends the browser back to `127.0.0.1`, so browse the app there. `/login` redirects from `localhost`, which has other cookies. Signing in only works in a browser on the same machine as the app.
+- **Anywhere else**, it's a confidential client. `BASE_URL` must be a public HTTPS origin, because authorization servers fetch `/oauth-client-metadata.json` and `/oauth/jwks.json` from it. `OAUTH_PRIVATE_KEY` must have a key from `goat key generate -t P-256`, and `OAUTH_KEY_ID` any name for it. The app doesn't start without them.
+
+There is one key, and no way to rotate it: **replacing the key signs every user out**, each of them the next time the app refreshes their tokens.
+
+The app only asks for the `atproto` scope, which tells it who the user is. To read or write anything on a user's PDS, add scopes to `scopes` in `atproto/client.go`, and handle a user who declines them in `checkScopes` there. Then call the PDS with a session from `atproto.Client.Session`.
+
+The running app always talks to the public network. Only tests can use the local one.
 
 ## Memory
 
