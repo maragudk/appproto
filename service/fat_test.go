@@ -19,10 +19,11 @@ func TestFat_GetUser(t *testing.T) {
 		fat := servicetest.NewFat(t)
 		service.GetUser(fat, sqlitetest.NewDatabase(t, sqlitetest.WithFixtures("admin")))
 
-		user, err := fat.GetUser(t.Context(), model.UserID("u_f4958e9cd27a553b08092c790ea44fbb"))
+		user, err := fat.GetUser(t.Context(), model.UserID("did:plc:qwertyuiopasdfghjklzxcvb"))
 		is.NotError(t, err)
-		is.Equal(t, model.UserID("u_f4958e9cd27a553b08092c790ea44fbb"), user.ID)
-		is.Equal(t, "Admin", user.Name)
+		is.Equal(t, model.UserID("did:plc:qwertyuiopasdfghjklzxcvb"), user.ID)
+		is.NotNil(t, user.Handle)
+		is.Equal(t, "admin.example.com", *user.Handle)
 	})
 
 	// An unwired operation is a mistake in composition rather than a runtime condition, so the method
@@ -36,7 +37,7 @@ func TestFat_GetUser(t *testing.T) {
 
 		fat := servicetest.NewFat(t)
 
-		_, _ = fat.GetUser(t.Context(), model.UserID("u_f4958e9cd27a553b08092c790ea44fbb"))
+		_, _ = fat.GetUser(t.Context(), model.UserID("did:plc:qwertyuiopasdfghjklzxcvb"))
 	})
 
 	// The other end of the same lifecycle: wiring happens once, so a second one is a mistake too, and

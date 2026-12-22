@@ -1,8 +1,8 @@
 create table users (
-  id text primary key default ('u_' || lower(hex(randomblob(16)))),
+  id text primary key check ( id glob 'did:[a-z]*:?*' ),
   created text not null default (strftime('%Y-%m-%dT%H:%M:%fZ')),
   updated text not null default (strftime('%Y-%m-%dT%H:%M:%fZ')),
-  name text not null,
+  handle text check ( handle != '' and lower(handle) != 'handle.invalid' ),
   active int not null default 1 check ( active in (0, 1) )
 ) strict;
 
