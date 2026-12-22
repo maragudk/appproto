@@ -1,0 +1,30 @@
+{
+	admin off
+	auto_https disable_redirects
+	# The container's trust store is read-only, and nothing in the container uses it.
+	skip_install_trust
+	# Only TCP ports are published, so don't tell browsers that they can use HTTP/3.
+	servers {
+		protocols h1 h2
+	}
+}
+
+# The PDS over HTTPS, with certificates from Caddy's own CA. The .test wildcard covers the accounts'
+# handles, which are verified over HTTPS: the PDS serves their well-known documents.
+pds.localhost, *.test {
+	tls internal
+	reverse_proxy testnet:2583
+}
+
+# The PLC over plain HTTP, and the CA's root certificate beside it, because a client needs that
+# certificate before it can use HTTPS. The CA's private key is in the same directory, so only the
+# certificate's exact path is served.
+http://:8080 {
+	handle /root.crt {
+		root * /data/caddy/pki/authorities/local
+		file_server
+	}
+	handle {
+		reverse_proxy testnet:2582
+	}
+}

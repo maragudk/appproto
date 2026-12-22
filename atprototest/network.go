@@ -1,0 +1,229 @@
+// Package atprototest provides testing helpers for code that talks to an AT Protocol network.
+package atprototest
+
+import (
+	"bytes"
+	"context"
+	"crypto/rand"
+	"crypto/tls"
+	"crypto/x509"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/bluesky-social/indigo/atproto/syntax"
+	"maragu.dev/errors"
+
+	"app/port"
+)
+
+// Network is the local AT Protocol network from the repository's compose file: a PLC directory, and a PDS behind a
+// TLS proxy.
+type Network struct {
+	// PLCURL of the PLC directory.
+	PLCURL string
+	// PDSURL of the PDS, which is also its OAuth issuer. Only Client can reach it.
+	PDSURL string
+	// Client trusts the network's certificates, and sends requests for .localhost and .test hosts to the network,
+	// whatever port and address they have elsewhere.
+	Client *http.Client
+}
+
+// ports on the loopback interface that a network is published at.
+type ports struct {
+	http  int
+	https int
+}
+
+// NewNetwork for testing, which is the running local network. Tests share it, so they get isolation from accounts of
+// their own, from [Network.CreateAccount].
+//
+// The test is skipped in short mode, and fails if the network isn't running.
+func NewNetwork(t *testing.T) *Network {
+	t.Helper()
+
+	if testing.Short() {
+		t.Skip("skipping test that needs the local test network")
+	}
+
+	root, err := repositoryRoot()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	n, err := connect(t.Context(), candidates(root)...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
+// Account on the network's PDS.
+type Account struct {
+	DID      syntax.DID
+	Handle   syntax.Handle
+	Password string
+}
+
+// CreateAccount with a random handle.
+func (n *Network) CreateAccount(t *testing.T) Account {
+	t.Helper()
+
+	// The PDS allows at most 18 characters before the .test suffix.
+	handle := "test-" + strings.ToLower(rand.Text()[:13]) + ".test"
+	password := rand.Text()
+
+	body, err := json.Marshal(map[string]string{
+		"email":    handle + "@example.com",
+		"handle":   handle,
+		"password": password,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, n.PDSURL+"/xrpc/com.atproto.server.createAccount", bytes.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+
+	resBody, err := do(n.Client, req)
+	if err != nil {
+		t.Fatal("error creating account: ", err)
+	}
+
+	var account struct {
+		DID    syntax.DID    `json:"did"`
+		Handle syntax.Handle `json:"handle"`
+	}
+	if err := json.Unmarshal(resBody, &account); err != nil {
+		t.Fatal("error creating account: ", err)
+	}
+
+	return Account{DID: account.DID, Handle: account.Handle, Password: password}
+}
+
+// candidates for the ports of the network in the given repository root, in the order to try them.
+func candidates(root string) []ports {
+	return []ports{
+		// The Makefile gives each checkout its own ports.
+		{http: port.Hash(root, "testnet-http"), https: port.Hash(root, "testnet-https")},
+		// The defaults in the compose file, for a network started without the Makefile, as in CI.
+		{http: 31080, https: 31443},
+	}
+}
+
+// connect to the first network that listens on one of the given choices of ports, and check its health.
+func connect(ctx context.Context, choices ...ports) (*Network, error) {
+	for _, p := range choices {
+		n, err := connectTo(ctx, p)
+		if errors.Is(err, syscall.ECONNREFUSED) {
+			continue
+		}
+		if err != nil {
+			return nil, errors.Wrap(err, "the local test network isn't healthy, start it with: make testnet-up")
+		}
+		return n, nil
+	}
+	return nil, errors.New("the local test network isn't running, start it with: make testnet-up")
+}
+
+func connectTo(ctx context.Context, p ports) (*Network, error) {
+	plcURL := fmt.Sprint("http://127.0.0.1:", p.http)
+
+	// Every start of the network makes a new certificate authority, so get the current one from the network itself.
+	rootCertificate, err := get(ctx, &http.Client{Timeout: 30 * time.Second}, plcURL+"/root.crt")
+	if err != nil {
+		return nil, err
+	}
+	roots := x509.NewCertPool()
+	if !roots.AppendCertsFromPEM(rootCertificate) {
+		return nil, errors.Newf("no certificate at %v/root.crt", plcURL)
+	}
+
+	n := &Network{
+		PLCURL: plcURL,
+		PDSURL: "https://pds.localhost",
+		Client: newClient(roots, fmt.Sprint("127.0.0.1:", p.https)),
+	}
+	for _, url := range []string{n.PLCURL + "/_health", n.PDSURL + "/xrpc/_health"} {
+		if _, err := get(ctx, n.Client, url); err != nil {
+			return nil, err
+		}
+	}
+	return n, nil
+}
+
+// newClient that trusts only the given certificates, and dials the given address for .localhost and .test hosts.
+func newClient(roots *x509.CertPool, address string) *http.Client {
+	var dialer net.Dialer
+	return &http.Client{
+		Timeout: 30 * time.Second,
+		Transport: &http.Transport{
+			DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
+				host, _, err := net.SplitHostPort(addr)
+				if err != nil {
+					return nil, err
+				}
+				if strings.HasSuffix(host, ".localhost") || strings.HasSuffix(host, ".test") {
+					addr = address
+				}
+				return dialer.DialContext(ctx, network, addr)
+			},
+			TLSClientConfig: &tls.Config{RootCAs: roots},
+		},
+	}
+}
+
+func get(ctx context.Context, client *http.Client, url string) ([]byte, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		return nil, err
+	}
+	return do(client, req)
+}
+
+// do the request and return the response body, or an error if the status isn't 200.
+func do(client *http.Client, req *http.Request) ([]byte, error) {
+	res, err := client.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = res.Body.Close() }()
+
+	body, err := io.ReadAll(res.Body)
+	if err != nil {
+		return nil, errors.Wrap(err, "error reading response from %v", req.URL)
+	}
+	if res.StatusCode != http.StatusOK {
+		return nil, errors.Newf("%v answered %v: %s", req.URL, res.Status, body)
+	}
+	return body, nil
+}
+
+// repositoryRoot is the nearest directory with a go.mod file, from the working directory and up.
+func repositoryRoot() (string, error) {
+	dir, err := os.Getwd()
+	if err != nil {
+		return "", errors.Wrap(err, "error getting working directory")
+	}
+	for {
+		if _, err := os.Stat(filepath.Join(dir, "go.mod")); err == nil {
+			return dir, nil
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			return "", errors.New("no go.mod file in the working directory or above")
+		}
+		dir = parent
+	}
+}
