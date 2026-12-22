@@ -191,3 +191,56 @@ glue's `OpenTelemetry` middleware puts the raw query on the request's span as `u
 - glue's not-found page is outside the app's middleware, so it shows the DID instead of the handle, and doesn't notice that an OAuth session is gone.
 - glue could leave `url.query` out for routes that say so.
 - Nothing limits how many logins someone can start. Each one makes a few requests and a row that lives for up to two hours.
+
+## Step 4: Self-review with a panel, and what came out of it
+
+**Author:** builder
+
+### Prompt Context
+
+**Verbatim prompt:** Do not rename the Rex session. You are the builder for a task from your lead. Read the brief at /private/tmp/claude-502/s/015047202690/scratchpad/handoff-login/brief.md and follow it. Write your report to the file it names.
+**Interpretation:** The same prompt as in steps 2 and 3. This step is the review that the brief asks for before handing back.
+**Inferred intent:** Find the mistakes in security-sensitive code before someone else does.
+
+### What I did
+
+Three reviewers read the diff: Claude (fable), OpenAI gpt-6.3-astra through codex, and Gemini through agy. I checked the claims that mattered against the code, the SDK, glue, and the PDS's own source, and then wrote failing tests before most of the fixes.
+
+- Deactivating a user deletes their OAuth sessions, with a trigger in the migration, and `sqlite.Database.CreateOAuthSession` checks that the user is active in the same transaction as the insert. All three found the first part, and OpenAI the second.
+- `atproto.Client.Session` always asks the store, also when the session is in memory.
+- The state, the code, and the PKCE verifier are redacted from what an authorization server says in an error.
+- The cookie session's token is renewed after a login succeeds instead of before. The old order wrote a cookie session for every request to the callback, and broke logins in other tabs for as long as the token exchange took.
+- The pages of the callback don't load Fathom, because their URL has the state and the code.
+- Smaller things: base URLs and server URLs with a query or fragment are rejected, host names can be in upper case, the write timeout has room for a slow login that also has to revoke, a session that can't be stored makes its span an error, and comments that described callers or the SDK's insides describe the code instead.
+
+### Why
+
+The trigger is there because the template has no operation for deactivating a user. Someone does it with SQL or with an operation that a fork adds, and a trigger covers both. It can't revoke the tokens at the authorization server.
+
+### What worked
+
+Three model families were worth it. Each had a finding of its own that led to a fix: the redaction and Fathom from OpenAI, the other tabs from Gemini, and the write timeout from Claude.
+
+### What didn't work
+
+OpenAI pointed out that the concurrency test proved less than it said, because it refreshed with the session in memory and not with the one in the store. I changed it to use a second client, and it failed with `token refresh failed: auth server request failed (HTTP 400): invalid_grant`. I took that for a real bug in how tokens are stored. It was the test: the second client had another base URL, so it was another OAuth client, and the server was right to refuse. With the same base URL it passed six times in a row with the race detector.
+
+### What I learned
+
+The client ID of a localhost client includes its callback URL, and so the port. If the app's port changes, its sessions from before can't be refreshed anymore.
+
+Claude doubted that replacing the key ends sessions with `invalid_grant`. The PDS's source says that it does: "The session was initiated with a different key than the client assertion currently used".
+
+### What was tricky
+
+After the active check moved to the store, the planted fault for a deactivated user from step 3 was in code that no longer existed. I planted it and the one for serialized refresh again.
+
+### What warrants review
+
+- `users_deactivated_delete_oauth_sessions` in the migration, since a trigger is easy to overlook.
+- The order of things in the callback in `/http/login.go`.
+
+### Future work
+
+- glue should keep the query of some routes off its span. All three reviewers raised it, and the app can't do more than it does, because its middleware runs inside glue's.
+- If storing refreshed tokens fails and nothing changes them again before the session leaves memory, the user has to sign in again. Two reviewers raised it. It takes a database that can't be written to, so I only made it visible.
