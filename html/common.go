@@ -13,6 +13,8 @@ import (
 	data "maragu.dev/gomponents-datastar"
 	. "maragu.dev/gomponents/components"
 	. "maragu.dev/gomponents/html"
+
+	"app/model"
 )
 
 var hashOnce sync.Once
@@ -35,7 +37,10 @@ func Page(props PageProps, body ...Node) Node {
 			Link(Rel("stylesheet"), Href(appCSSPath)),
 			Script(Type("module"), Src(datastarJSPath), Defer()),
 			Script(Src(appJSPath), Defer()),
-			Script(Src("https://cdn.usefathom.com/script.js"), Data("site", "123"), Defer()),
+			// The URL of the OAuth callback has secrets in it, so keep other people's scripts off its pages.
+			If(props.R == nil || props.R.URL.Path != "/oauth/callback",
+				Script(Src("https://cdn.usefathom.com/script.js"), Data("site", "123"), Defer()),
+			),
 			html.FavIcons("app"),
 		},
 		HTMLAttrs: Group{Class("scheme-light dark:scheme-dark")},
@@ -55,10 +60,36 @@ func Page(props PageProps, body ...Node) Node {
 	})
 }
 
-func header(_ PageProps) Node {
+func header(props PageProps) Node {
 	return Div(
-		container(false),
+		container(false,
+			If(!props.HideAuth,
+				Div(Class("flex items-center justify-end space-x-4 sm:space-x-8 py-2 text-white"),
+					auth(props),
+				),
+			),
+		),
 	)
+}
+
+// auth is who is signed in and a way out, or else a way in.
+func auth(props PageProps) Node {
+	if props.UserID == nil {
+		return A(Href("/login"), Class("hover:text-primary-200"), Text("Sign in"))
+	}
+
+	// The DID stands in for the handle if the user has none, or isn't in the context.
+	name := string(*props.UserID)
+	if user := model.UserFromContext(props.Ctx); user != nil && user.Handle != nil {
+		name = "@" + *user.Handle
+	}
+
+	return Group{
+		Span(Class("truncate"), Text(name)),
+		Form(Action("/logout"), Method("post"),
+			Button(Type("submit"), Class("cursor-pointer whitespace-nowrap hover:text-primary-200"), Text("Sign out")),
+		),
+	}
 }
 
 func footer() Node {

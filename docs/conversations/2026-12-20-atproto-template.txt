@@ -1,0 +1,1090 @@
+Conversation trace saved by fabrik on request, 2026-12-22 21:50 UTC. Session 58a8a9b8-689b-41ba-a0d7-a2a3cdd12011.
+
+❯ /model
+
+  ⎿ Set model to `Fable 5.2` for this session only
+
+❯ This is a new fork of ../app. I'd like it to be a new app template for apps based on ATproto. What should we add/remove/change? Use your ATproto skill, make sure it has the spaces content update first.
+
+  (used Bash ×3, Skill, Agent, Read ×3)
+
+⏺ The atproto skill is current: it carries the Spaces reference (public beta since December 1, docs snapshot from December 17), so no update needed there. I've read the app-building, OAuth, and Spaces references.
+  
+  A sub-agent is still surveying what the template contains today (auth, schema, jobs, integrations, deploy). I'll give you the add/remove/change proposal once that survey comes back, since half of the answer depends on what the current login and account model looks like.
+
+⏺ The survey is back. Short version: the template's plumbing (glue sessions, SQLite, the job queue, OTel, hashed ports, the service wiring convention) all carries over, while its identity model is email magic-link through and through, and that is what has to go.
+  
+  ## Remove
+  
+  - **Email identity**: `users.email`, `users.confirmed`, the `tokens` table, the `send-email` job, the Postmark wiring and its env vars, and the email/token error constants. OAuth replaces all of it, and the app never sees a password or a magic link.
+  - **S3 and versitygw**: nothing uses the bucket today, and on atproto blobs live on the user's PDS. An app that serves images will want a blob cache later, but that is the app's decision. Removing it also drops a dev process, a test dependency, and the port logic mirrored in `versitygw.sh`.
+  - **Placeholders**: Fathom site "123", the `app` module path and name strings, and the README badges pointing at `maragudk/app`.
+  
+  ## Change
+  
+  - **Users are keyed by DID**, with the handle as a nullable cached display value, plus `active` and `status`. Roles and permissions stay as app-local authorization.
+  - **Logout revokes the OAuth session** as well as clearing the cookie.
+  - **`AGENTS.md` and the README** say this is an atproto app and point at the atproto skill.
+  
+  ## Add
+  
+  - **OAuth login with indigo**, as a confidential client, since a server-rendered Go app is already a backend-for-frontend:
+    - `/login` with a handle input, and `/oauth/callback`.
+    - `/oauth-client-metadata.json` and a JWKS endpoint.
+    - A SQLite-backed auth store for sessions and pending requests, with a job to garbage-collect expired ones.
+    - A signing key env var.
+    - Localhost-client mode for dev, which means browsing at `127.0.0.1` instead of `localhost`.
+  - **Granular scopes** declared in one place, never `transition:generic`, with the granted scopes stored and checked.
+  - **A `lexicons/` directory** with `goat` lint wired into `make lint`.
+  - **Telemetry**: spans on the OAuth flow and on every PDS call, with the DID as an attribute. If we add an indexer, one span per event with collection and action.
+  
+  ## Open questions
+  
+  These four change the scope, so I need your answers before writing requirements:
+  
+  1. **Worked example or bare login?** A template that stops at login proves little. I'd include one small example record type, written to the user's PDS and read back, Statusphere-sized, that a fork deletes. The alternative is login-only plus a "who am I" page.
+  2. **Indexer in the template?** An app that only touches the signed-in user's own repo needs none. An app that shows other people's records needs Tap as a sidecar, a webhook, idempotent upserts, and account-event handling. I lean towards including it, because it is the part people get wrong, and deleting it is easier than adding it. It does add a second binary to `make watch` and to deploy.
+  3. **Spaces now or later?** Go has no high-level Spaces client yet: indigo has URI parsing and generated calls, and reading goes through the `jetstream-spaces` sidecar. The proposal is still a beta. I'd leave Spaces out of the first cut but keep the door open, with a confidential client and index keys that leave room for a Space column. If private data is the reason for this template, say so and it moves into scope.
+  4. **Keep the `accounts` table?** It is the tenant layer above users, and "account" now collides with atproto's meaning of the word. I'd drop it and let the user be the DID, unless you want multi-user tenants in every fork.
+  
+  One verification question to think about alongside: OAuth needs a real authorization server, so we need to decide what CI tests against. That could be a local PDS, a fake, or only the store and handlers with the flow tested by hand.
+
+❯ <task-notification>
+  <task-id>a58f755b85dc5ae16</task-id>
+  <tool-use-id>toolu_01MMs6wR25oSDs4nECemU98A</tool-use-id>
+  <output-file>/private/tmp/claude-502/-Users-maragubot-Developer-appproto/58a8a9b8-689b-41ba-a0d7-a2a3cdd12011/tasks/a58f755b85dc5ae16.output</output-file>
+  <status>completed</status>
+  <summary>Agent "Survey app template codebase" finished</summary>
+  <note>A task-notification fires each time this agent stops with no live background children of its own. The user can send it another message and resume it, so the same task-id may notify more than once.</note>
+  <result>This agent's report was delivered to you as a message from "a58f755b85dc5ae16" (its SubagentHandback call). Read it there; it is not repeated here.
+  </result>
+  <usage><subagent_tokens>52155</subagent_tokens><tool_uses>6</tool_uses><duration_ms>46842</duration_ms></usage>
+  </task-notification>
+
+❯ Subagent-research what we did in ../audioadastra . But that was a while ago, no spaces, and I'm not sure the auth is based on indigo and/or correct. But probably some of the decisions carry over.
+
+  (used Agent)
+
+⏺ A sub-agent is going through audioadastra now: how its auth is built and whether it holds up against the OAuth profile's requirements, plus its data model, Lexicons, ingestion, blobs, testing, and any lessons recorded in the diary. It will come back with what carries over and what should be redone.
+  
+  The four open questions from before still stand, but they can wait for that report, since audioadastra probably already answered a couple of them.
+
+⏺ The audioadastra report is in. Its auth is built on indigo's OAuth package and is mostly correct, so the template can start from that design instead of from scratch. It has four real defects, and nothing beyond login and one profile write, so it settles none of the indexing questions.
+  
+  ## What carries over
+  
+  - **Auth shape**: indigo's OAuth client behind an app-owned `atproto` package, so the SDK stays contained. Confidential client in production, localhost public client in dev, chosen from `BASE_URL`.
+  - **Client metadata** at `/oauth-client-metadata.json` with `jwks_uri`, `tos_uri`, and `policy_uri`, so consent screens show the bare host.
+  - **Login hardening**: the OAuth `state` is bound to the browser's cookie session. A reviewer found a login CSRF without it.
+  - **Storage**: pending requests keyed by state, and OAuth sessions keyed by DID plus session ID, one per device.
+  - **Scopes**: granular from the start, with granted scopes checked at login.
+  - **Lexicons**: embedded in the binary, tested with valid and invalid fixtures, validated before every write, and published through a guarded `make publish-lexicons`.
+  - **Testing**: an in-process fake auth server and PDS for failure paths, plus browser tests against a real local PLC and PDS in docker-compose. Tests never touch the real network. This answers my CI question.
+  - **S3**: audioadastra removed it too.
+  
+  ## What the template should fix
+  
+  - **Token refresh is not serialized.** Each request resumes its own session object, so two concurrent requests can both spend the same single-use refresh token and kill the session. This needs a per-session lock, or a database lease if there may be several processes.
+  - **Zombie sessions.** A failed refresh leaves the row in place, so the user looks logged in until the next PDS call fails.
+  - **No garbage collection** of expired sessions and abandoned auth requests. The sweeps were removed with a note that they belong in a job, and the job was never written.
+  - **No key rotation.** There is one key and one key ID, so an old and a new key cannot be published side by side. Changing the key or client ID orphans every session, which happened once.
+  - **The scope check will break permission sets and Spaces.** It falls back to exact string comparison and fails login unless everything matches. The agent inferred, without testing it, that an expanded `include:` set or a `space:` scope would never match.
+  - **SSRF protection** turns off whenever a custom PLC URL is set, with only a log warning in production. Local mode should be explicit and refused in production.
+  - **Logout** overrides glue's route by registering it twice. Since glue is yours, a proper opt-out there is the better fix.
+  
+  Smaller gaps: tokens are stored in plaintext, records are hand-built maps with no generated types, and `users` has no handle cache or PDS account status.
+  
+  ## Lessons worth writing into the template's docs
+  
+  - There are no partial wildcards in scopes, and indigo's scope parser silently drops what it cannot parse, so a naive check passes vacuously.
+  - Every new collection forces re-consent until a permission set is published, so publish one early.
+  - The local PDS needs a TLS proxy on port 443, and test handles need `.test` domains because `.localhost` is disallowed.
+  
+  ## Still open
+  
+  audioadastra has no ingestion, no record tables, and no blob code, so these remain yours to decide:
+  
+  1. **Worked example**: a small example record type, or login only? audioadastra's profile record (`literal:self`, created if absent) is a ready-made pattern for the former.
+  2. **Indexer**: Tap sidecar and account-event handling in the template, or left to each fork?
+  3. **Spaces**: in the first cut, or only kept possible?
+  4. **`accounts` table**: drop the tenant layer and let the user be the DID? audioadastra has only `users`.
+  
+  One new question: audioadastra's browser tests use docker-compose, while this template removed Docker dependencies in November. Do you want the local PDS stack back as a Docker exception, or should I have someone check whether PLC and the PDS can run natively?
+
+❯ <task-notification>
+  <task-id>a08ca0ff9534e24fb</task-id>
+  <tool-use-id>toolu_011SyEftk8w2uHSiMYjt6EuV</tool-use-id>
+  <output-file>/private/tmp/claude-502/-Users-maragubot-Developer-appproto/58a8a9b8-689b-41ba-a0d7-a2a3cdd12011/tasks/a08ca0ff9534e24fb.output</output-file>
+  <status>completed</status>
+  <summary>Agent "Research audioadastra atproto decisions" finished</summary>
+  <note>A task-notification fires each time this agent stops with no live background children of its own. The user can send it another message and resume it, so the same task-id may notify more than once.</note>
+  <result>This agent's report was delivered to you as a message from "a08ca0ff9534e24fb" (its SubagentHandback call). Read it there; it is not repeated here.
+  </result>
+  <usage><subagent_tokens>143823</subagent_tokens><tool_uses>17</tool_uses><duration_ms>115724</duration_ms></usage>
+  </task-notification>
+
+❯ Let's start with one thing at a time. What should we strip out?
+
+⏺ Three things come out, in order of how sure I am.
+  
+  **1. Email identity — certain.** OAuth replaces all of it:
+  - `users.email` and `users.confirmed`
+  - the `tokens` table
+  - the `send-email` job and its types in `model/jobs.go` (the job queue itself stays)
+  - the Postmark wiring in `main.go` and its env vars (`POSTMARK_KEY`, the reply-to and transactional address vars)
+  - the email and token error constants in `model/error.go`
+  - the email vars in `.env.test.example`
+  
+  **2. S3 and versitygw — confident.** Nothing uses the bucket, blobs live on the user's PDS, and audioadastra already removed it. That takes out:
+  - the bucket wiring in `main.go` and the `AWS_*` and `S3_*` env vars
+  - `versitygw.sh`, its `redo.yaml` process, and the `test-up`/`test-down` Makefile targets
+  - `s3: true` in the CI workflow
+  - the port-derivation logic mirrored in the script
+  
+  An app that serves images will want a blob cache, but that is a fork's decision.
+  
+  **3. The `accounts` table — your call.** It is the tenant layer above users, and the name now collides with atproto's "account". I'd drop it and let the user be the DID, as audioadastra does. Keep it only if you want multi-user tenants in every fork. Roles and permissions stay either way.
+  
+  Not stripped, but worth knowing: glue still carries the magic-link email templates and its own `POST /logout`. The app stops using the first and needs to override the second, so glue may want a small change of its own later.
+  
+  The placeholders (Fathom site "123", the `app` module path, README badges) get renamed, not removed, so I'm counting those under "change".
+  
+  Do you want the `accounts` table gone along with the first two?
+
+❯ Would there be value in keeping the transaction email provider? (Since switched to Lettermint.)
+
+  (used Bash)
+
+⏺ Some, but not enough to keep it in the template, I think.
+  
+  **What changes on atproto.** The app has no email address for a user by default. Login gives you a DID and nothing else. To get an address you request the `account:email` scope, which returns the address and its verification status from the user's PDS. Two catches:
+  - It is the one permission the docs single out as something users decline while approving the rest, so every email feature has to work without it.
+  - It cannot go in a permission set, so it shows up as its own line on the consent screen.
+  
+  **What email would still be for.** Login, signup, and password reset are gone, since the PDS owns those. What remains is app-level notification: "someone replied to you", digests, billing receipts, operator alerts. Those are real, but they are features of a particular app, not of every atproto app.
+  
+  **The cost of keeping it.** A provider key the fork must supply or stub, a job with no caller, an extra consent line that makes the template's login look greedier than it needs to be, and an `email` column that is nullable and possibly stale, since the user can change the address at their PDS without telling you.
+  
+  **My recommendation:** strip it. The job queue stays, and glue keeps the sender, so a fork that wants notifications adds a job, the `account:email` scope, and a nullable column. That is a small, well-understood addition, and the template's docs can describe it in a paragraph.
+  
+  The one argument for keeping it is if you expect most of your own atproto apps to send notifications. Then it is cheaper to carry the wiring once than to re-add it each time. You know your pipeline better than I do.
+  
+  On Lettermint: the survey found Postmark wired in this fork's `main.go`, so the switch has not reached this checkout. If we strip email, that stops mattering here.
+  
+  Strip it, or keep the sender wired with no job using it?
+
+❯ Strip it, make sure to pull upstream/main first
+
+  (used Bash ×2)
+
+⏺ Main is already level with `upstream/main` (at the Lettermint switch, #89), so there was nothing to pull. Email is on the strip list, now meaning the Lettermint sender, the `LETTERMINT_KEY` and address env vars, the `send-email` job, the `tokens` table, `users.email` and `users.confirmed`, and the email error constants.
+  
+  I'll hand the stripping to one builder once the strip list is settled, so the next item:
+  
+  **S3 and versitygw.** Nothing uses the bucket, blobs live on the user's PDS, and audioadastra removed it too. Stripping it takes out the bucket wiring, the `AWS_*` and `S3_*` env vars, `versitygw.sh` and its dev process, the test-up/test-down targets, and `s3: true` in CI. A fork that serves images adds a blob cache when it needs one.
+  
+  Strip S3 as well?
+
+❯ Yes
+
+⏺ S3 and versitygw are on the strip list.
+  
+  Last item: **the `accounts` table.** It is the tenant layer above users (one account, many users), and the name now collides with atproto's "account", which means the user's hosted identity on a PDS. audioadastra has only `users`.
+  
+  - **Drop it:** a user is a DID, and that is the whole identity model. Roles and permissions stay, attached to users. A fork that needs teams or organizations adds its own table, and on atproto that would more likely be a group DID than a local tenant row anyway.
+  - **Keep it:** every fork starts with multi-user tenancy, at the cost of an extra table and a confusing name in every atproto conversation.
+  
+  I'd drop it. One thing to check before a builder touches it: glue defines the `AccountID` type and may assume an account in its auth plumbing, so the builder should confirm glue works without one, and report back if it doesn't.
+  
+  Drop the `accounts` table?
+
+❯ Yes. Also check whether there are tables from maragu.dev/glue we should drop
+
+  (used Agent)
+
+⏺ The `accounts` table is on the strip list.
+  
+  A sub-agent is now tracing every table in the migrations to its readers and writers, in this repo and in glue's source: which ones glue needs by hardcoded SQL or interface, which are left orphaned once email, S3, and accounts are gone, and whether glue's auth plumbing assumes an account exists. It is also checking whether roles and permissions are used by anything today, and whether glue's logout has a hook we can use for OAuth revocation.
+  
+  I'll bring you the table verdicts when it reports.
+
+⏺ The table trace is back. Glue itself needs very little, so most of what's in the schema is the app's to drop.
+  
+  | Table | Verdict | Why |
+  |---|---|---|
+  | `tokens` | Drop | No reader or writer anywhere. |
+  | `accounts` | Drop | No reader or writer, only a test fixture. Glue's `AccountID` type is unused by glue, so removal compiles cleanly. |
+  | `users.account_id`, `email`, `confirmed` | Drop | Read only through `select *`, and nothing uses the fields. |
+  | `users.active` | Keep | Glue's `Authenticate` middleware calls `IsUserActive` on every logged-in request. |
+  | `sessions` | Keep | The cookie session store; the table name is hardcoded in the library. |
+  | `goqite` | Keep | The job queue. |
+  | `migrations`, `glue` | Keep | Created by the migration runner and by glue's own embedded migration. `glue` is dead weight, but we cannot drop it from the app side. |
+  
+  That leaves the four roles-and-permissions tables (`roles`, `users_roles`, `permissions`, `roles_permissions`), which I had planned to keep. The trace changes my view:
+  
+  - Nothing gates on them. No route calls `Authorize`, `RoleAdmin` is never referenced, and `permissions` is never seeded, so `GetPermissions` always returns an empty list.
+  - Glue treats the permissions getter as optional and skips it when absent.
+  - They would be the only local authorization model in a template whose identity model we are about to replace, and nobody has decided what "admin" means for an atproto app.
+  
+  I'd drop all four, along with `GetPermissions`, `RoleAdmin`, and the fixture. A fork that needs an admin role adds it back in one migration. The argument for keeping them is that an operator role is common enough to be worth carrying, even unused.
+  
+  Two side findings for later, not part of the strip:
+  - Glue registers `POST /logout` unconditionally with no hook, and it only destroys the cookie. OAuth revocation needs either a hook option in glue or a different path. Since glue is yours, the hook is the cleaner fix.
+  - The app has no login handler today at all; nothing ever writes a user ID to the session. So the OAuth work adds login to the template, not replaces it.
+  
+  Drop the roles and permissions tables too?
+
+❯ <task-notification>
+  <task-id>af1d36dfb8ead22e4</task-id>
+  <tool-use-id>toolu_018hjqpNEr7dR51491S44uHD</tool-use-id>
+  <output-file>/private/tmp/claude-502/-Users-maragubot-Developer-appproto/58a8a9b8-689b-41ba-a0d7-a2a3cdd12011/tasks/af1d36dfb8ead22e4.output</output-file>
+  <status>completed</status>
+  <summary>Agent "Check glue table dependencies" finished</summary>
+  <note>A task-notification fires each time this agent stops with no live background children of its own. The user can send it another message and resume it, so the same task-id may notify more than once.</note>
+  <result>This agent's report was delivered to you as a message from "af1d36dfb8ead22e4" (its SubagentHandback call). Read it there; it is not repeated here.
+  </result>
+  <usage><subagent_tokens>51450</subagent_tokens><tool_uses>10</tool_uses><duration_ms>53055</duration_ms></usage>
+  </task-notification>
+
+❯ That sounds like something atproto apps could reasonably use?
+
+⏺ Fair. An operator or moderator role is something most atproto apps end up needing, the protocol has no notion of app-level roles, so it has to live locally, and the product guidelines ask for a moderation plan before launch. They stay, attached to users.
+  
+  That settles the strip list:
+  
+  - **Email**: Lettermint sender and env vars, `send-email` job, `tokens` table, `users.email` and `users.confirmed`, email and token error constants.
+  - **S3**: bucket wiring and env vars, `versitygw.sh` and its dev process, test-up/test-down, `s3: true` in CI.
+  - **Accounts**: the `accounts` table, `users.account_id`, the `Account` model and `AccountID` alias.
+  - **Kept**: sessions, the job queue, `users` (with `active`), roles and permissions.
+  
+  Since the template is never deployed, the builder will edit the initial migration in place instead of stacking a new one on top. I'm setting up the worktree and starting a builder on it now.
+
+  (used ToolSearch, Skill ×2, EnterWorktree, Bash ×3, Write ×2)
+
+⏺ A builder is now stripping the template in its own Rex tab (`strip-builder`), on branch `worktree-strip-template`. I started the feature's diary first, with the strip decisions and the reasons behind them.
+  
+  The builder's job is the three agreed groups and nothing else: email identity, S3 and versitygw, and the tenant layer. It has been told not to rename the module, add a DID column, or pull in any atproto dependency, since those belong to later work. It will stop and ask if removing something turns out to be entangled with something that stays.
+  
+  It is done when:
+  - lint, tests, build, and the Docker build pass, with tests needing no external process
+  - `make watch` starts with only the app and Tailwind, and the home page returns 200
+  - a fresh database holds exactly the kept tables
+  - a search for the removed names comes back empty
+  
+  It then reviews its own work before reporting. The machine is under heavy load from other sessions, so it may be slow.
+  
+  While it works, we can take the next item. The natural one is the identity model, since everything else builds on it: **what the `users` table looks like once a user is a DID.** Want to go there next, or somewhere else?
+
+❯ <task-notification>
+  <task-id>b19745gju</task-id>
+  <tool-use-id>toolu_01DAYMKynwt6oN3HtKvMqCBr</tool-use-id>
+  <output-file>/private/tmp/claude-502/-Users-maragubot-Developer-appproto/58a8a9b8-689b-41ba-a0d7-a2a3cdd12011/tasks/b19745gju.output</output-file>
+  <status>completed</status>
+  <summary>Background command "Wait for the builder to finish, block, or ask a question" completed (exit code 0)</summary>
+  </task-notification>
+
+  (used Bash ×4)
+
+⏺ The builder paused on a permission prompt: it bundled a long scripted edit together with a file deletion, and Claude Code's safety check couldn't rule out a dangerous `rm`. I could only see the tail of the command, so I didn't approve it blind. The prompt times out on its own within two minutes, and the builder will then redo the step in smaller, inspectable commands. I'm watching for its next stop.
+  
+  The question from before still stands: shall we take the DID-keyed `users` table next?
+
+❯ <task-notification>
+  <task-id>bi6znjiyt</task-id>
+  <tool-use-id>toolu_01Tb5vAKzBA1QN5Q8KAzg5kw</tool-use-id>
+  <output-file>/private/tmp/claude-502/-Users-maragubot-Developer-appproto/58a8a9b8-689b-41ba-a0d7-a2a3cdd12011/tasks/bi6znjiyt.output</output-file>
+  <status>completed</status>
+  <summary>Background command "Let the prompt time out, then wait for the builder again" completed (exit code 0)</summary>
+  </task-notification>
+
+  (used Bash ×2)
+
+⏺ The strip is done except for one file. The builder finished everything else, then stopped to ask about deleting `versitygw.sh`: after the earlier safety refusal it wouldn't remove the script without a person's approval. You approved that when you agreed to strip S3, so I told it to go ahead with a plain `git rm`, and it is finishing that now.
+  
+  What it reports so far, across six commits on `worktree-strip-template`:
+  
+  - **Email, S3, and the tenant layer are gone**, as agreed. `go mod tidy` dropped 19 AWS SDK requirements.
+  - **`users` is now** `id`, `created`, `updated`, `name`, and `active`.
+  - **A fresh database holds exactly** the kept tables: `sessions`, `goqite`, `users`, the four roles and permissions tables, plus glue's `migrations` and `glue`.
+  - **Lint, tests, build, and vet pass**, and `make test` no longer starts any external process. `make watch` runs only the app and Tailwind, and the home page returned 200.
+  - **The Docker build was not run**: Docker isn't installed on mini5. The builder checked instead that the Dockerfile names nothing removed.
+  
+  Three things it did beyond the letter of the brief, all of which I think are right:
+  - It deleted `.env.test.example`, which held only `APP_NAME` after the strip and which nothing loads.
+  - It removed two glue aliases (`EmailAddress`, `Keywords`) that only the email job used.
+  - It removed the `/bin/` line from `.gitignore`, which had arrived with versitygw.
+  
+  Its three-model review found nothing serious. The one substantive fix was a `GetPermissions` test that didn't isolate the user: it now fails if the query drops the user filter, which the builder confirmed by planting that fault.
+  
+  I'll check the diff myself once the last commit lands, then ask you about a pull request.
+
+❯ <task-notification>
+  <task-id>btbsvqsry</task-id>
+  <tool-use-id>toolu_01QVYzV9a7paycFAh5EtQPof</tool-use-id>
+  <output-file>/private/tmp/claude-502/-Users-maragubot-Developer-appproto/58a8a9b8-689b-41ba-a0d7-a2a3cdd12011/tasks/btbsvqsry.output</output-file>
+  <status>completed</status>
+  <summary>Background command "Answer the builder's question in its tab and wait for it to finish" completed (exit code 0)</summary>
+  </task-notification>
+
+  (used Bash ×3)
+
+⏺ The strip is finished: seven commits on `worktree-strip-template`, with `versitygw.sh` removed in the last one. I checked the result myself: the tree builds and vets cleanly, the search for the removed names comes back empty, and the wiring changes in `main.go`, `service.Setup`, and the jobs registration match what we agreed. The builder's tab is closed.
+  
+  In total, 27 files changed, about 470 lines removed and 330 added, most of the additions being the diary and the new `sqlite/auth_test.go` cases.
+  
+  One thing blocks landing it: this checkout has no remote of its own. The only remote is `upstream`, pointing at `maragudk/app`, so there is nowhere to push a branch or open a pull request for appproto yet.
+  
+  How do you want to land this: should I merge `worktree-strip-template` into local `main` now, or do you want to create a GitHub repository for appproto first so it goes through a pull request?
+
+❯ https://github.com/maragudk/appproto
+
+  (used Skill, Bash ×7)
+
+⏺ The strip is up as a pull request: https://github.com/maragudk/appproto/pull/1
+  
+  `gh` now uses `maragudk/appproto` as its default repository. An `origin` remote for it already existed when I went to add one, so I only set the default and pushed the branch; `upstream` still points at `maragudk/app`.
+  
+  Five checks are running: lint, test, govulncheck, and the amd64 and arm64 Docker builds. The Docker builds matter here because mini5 has no Docker, so CI is the first real test that the image still builds without S3.
+  
+  I won't merge until you say so for #1 by name, and only once all five checks pass.
+  
+  Meanwhile, the next decision is the identity model: what `users` looks like once a user is a DID. Ready for that one?
+
+❯ merge 1
+
+  (used Bash ×7, ToolSearch, ExitWorktree ×3)
+
+⏺ #1 is merged with a merge commit, after all five checks passed, including both Docker builds. Local `main` is pulled to `28222ac`, and the worktree, the local branch, the remote branch, and the builder tab are gone.
+  
+  One correction to something I told you earlier: the builder's tab had not closed when I said it had. My first close command failed on the ID format, and I took the error to mean the tab was already gone. I closed it properly just now.
+  
+  Dependabot has already opened a branch on the new repository for a `go-chi/chi` bump to 5.4.0, which I've left alone.
+  
+  The template now has no identity model beyond a bare `users` table with `id`, `name`, and `active`. The next decision is what that table looks like once a user is a DID. Shall we take that one?
+
+❯ And fix the readme
+
+  (used Read, Write, Bash)
+
+⏺ The README is fixed and pushed straight to `main` (`c68bef8`).
+  
+  What changed:
+  - The title and the CI and CD badges now point at `appproto` instead of `app`.
+  - The description says it's a web app template for apps on the AT Protocol, built on glue, and a fork of `maragudk/app`.
+  - I added one line saying it's a work in progress: the redundant parts are gone and the atproto parts aren't in yet. That line should come out once login lands.
+  - I dropped the pkg.go.dev Docs badge. The module path is still `app`, and I didn't verify that a `maragu.dev/appproto` page exists; say so if you want it back.
+  
+  Your sparkles line and contact line are untouched.
+  
+  Next up is still the identity model, whenever you're ready.
+
+❯ Remove this: "It's a work in progress: the parts of the generic template that the protocol makes redundant are gone, and the atproto parts aren't in yet."
+
+  (used Edit, Bash)
+
+⏺ Removed and pushed to `main` (`5c8f495`). The README now goes straight from the description to your sparkles line.
+
+❯ Now the identity model
+
+⏺ Here's what I'd propose, with the three choices that are really yours at the end.
+  
+  ## The proposal
+  
+  ```sql
+  create table users (
+    did text primary key,
+    created text not null default (...),
+    updated text not null default (...),
+    handle text,
+    active int not null default 1 check (active in (0, 1))
+  ) strict;
+  ```
+  
+  - **A row means "this person has signed in to this app."** It is created on first successful login, by upsert. There is no signup step, since anyone with an account on any PDS can already log in.
+  - **`did` is the identity.** It is permanent and survives handle changes and PDS migration. It covers `did:plc` and `did:web` alike.
+  - **`handle` is a cached display value**, nullable, never used as a key. It is refreshed on every login, where indigo verifies it in both directions. An unverifiable handle is stored as null, and the UI falls back to the DID.
+  - **`active` is the app's own ban flag**, the one glue's `Authenticate` checks on every request. It says nothing about the account's status at its PDS.
+  - **Roles and permissions** hang off `did`.
+  
+  ## What is deliberately not in it
+  
+  - **PDS account status** (deactivated, taken down, deleted). The app only learns that from the network's account events, which need an indexer. Without one, a dead account simply fails its next token refresh. If we add an indexer, it gets its own table of network identities with the PDS's `active` and `status`. I'd keep that separate from `users`, because "banned here" and "deactivated at the PDS" are different facts with different owners.
+  - **OAuth sessions and tokens.** Those go in their own table, one row per device, keyed by DID and session ID. That's the next topic.
+  - **Email, PDS URL, display name, avatar.** The first is unavailable by default, the second belongs to the OAuth session, and the last two live in profile records.
+  
+  ## Your calls
+  
+  1. **DID as the primary key, or a synthetic ID with a unique `did` column?** audioadastra did the latter. I prefer the DID as the key: glue's `UserID` is a plain string, so it fits. Foreign keys then carry DIDs, which is what indexed records will join on. And one fewer ID means no way to mix the two up. The case for a synthetic ID is shorter keys, and DIDs staying out of the session cookie's server-side data and out of URLs.
+  2. **Drop `name`?** The table has a `name text not null` today. On atproto a display name lives in a profile record, either Bluesky's or the app's own, so there is nothing to fill it with at login. I'd drop it and show the handle.
+  3. **How does the first admin get the role?** I'd leave it at a manual insert into `users_roles` by DID, documented in a line. The alternative is an env var listing admin DIDs, which I think is more than a template needs.
+  
+  Which way on the primary key?
+
+❯ Why is handle nullable? Isn't there always a handle?
+
+  (used Bash)
+
+⏺ Almost always, but not guaranteed, and the gap is exactly where a `not null` column causes trouble.
+  
+  A handle is a claim that has to verify in both directions: the domain points at the DID, and the DID document names the domain back. That check can fail while the account stays perfectly valid:
+  
+  - **The domain breaks.** Someone using their own domain as a handle lets it lapse, or changes DNS and loses the record. Their DID, repository, and login all still work.
+  - **The DID document names no handle.** Nothing in the protocol requires one. This is rare, and more likely with a hand-maintained `did:web`.
+  - **Resolution fails temporarily.** DNS or the handle's HTTPS endpoint is down at the moment we look.
+  
+  The protocol's own answer is that such an account "has no bidirectionally valid handle". APIs return the placeholder `handle.invalid` for it, and the guidance is to keep the account working and show no handle, or mark it invalid.
+  
+  Login also doesn't depend on a handle. The flow can start from a DID or a PDS hostname, which is precisely the path for someone whose handle is broken.
+  
+  So the column has three honest options:
+  
+  - **Nullable**, with null meaning "no verified handle right now". This is what I proposed.
+  - **`not null`, storing `handle.invalid`** as the protocol's placeholder. It works, but every query that displays or searches handles has to remember that one magic string, and a unique index on the column becomes impossible.
+  - **`not null`, refusing login** without a valid handle. That locks out exactly the people the server-hostname login path exists for.
+  
+  I'd stay with nullable. If you'd rather not have nulls in the schema, the placeholder is the defensible alternative.
+  
+  Nullable, or the placeholder?
+
+❯ Nullable
+
+⏺ `handle` stays nullable, with null meaning "no verified handle right now".
+  
+  That leaves the three calls from before. Taking them one at a time, the primary key first, since the other two hang off it:
+  
+  **DID as the primary key, or a synthetic ID with a unique `did` column?**
+  
+  - **DID as the key** (my preference). Glue's `UserID` is a plain string, so a DID fits without changes. Roles, OAuth sessions, and later indexed records all reference the user by DID directly, which is what the protocol's own data joins on. There is one identifier in the system, so nothing can confuse a local ID with a DID.
+  - **Synthetic ID** (what audioadastra did). Keys are short and uniform. DIDs stay out of URLs unless you choose to put them there. The cost is a second identifier everywhere, and a lookup from DID to ID on every login and every indexed record.
+  
+  One thing that might look like an argument for a synthetic ID but isn't: a DID never changes, even when the user moves to another PDS or changes handle, so there is no rekeying risk.
+  
+  DID as the primary key?
+
+❯ Yes
+
+⏺ The DID is the primary key, and roles, sessions, and later records reference users by it.
+  
+  Next: **drop the `name` column?**
+  
+  The table has `name text not null` today, left over from the email template where a user typed their name at signup. With OAuth login there is nothing to fill it with:
+  
+  - A display name on atproto lives in a profile record. Bluesky's is `app.bsky.actor.profile`, and an app can define its own, as audioadastra did.
+  - Reading Bluesky's profile at login would tie the template to Bluesky specifically, and many accounts on the network have none.
+  - A cached copy goes stale whenever the user edits their profile, unless an indexer keeps it fresh.
+  
+  So I'd drop it and have the UI show the handle, falling back to the DID when the handle is null. A fork that wants display names gets them from whichever profile record it chooses, which is a decision about Lexicons and belongs with the worked-example question.
+  
+  Drop `name`?
+
+❯ Yes. Also, the DID should just be called "id" maybe? That it's a did is an implementation detail.
+
+⏺ Yes, call it `id`. I'd quibble with the reason, but the conclusion holds.
+  
+  **Why `id` is right.** Every table in the template keys on `id`, glue's `UserID` and `IsUserActive` are written against it, and `users_roles.user_id` already references it. Keeping the name means the template's conventions survive and nothing downstream is renamed.
+  
+  **The quibble.** It isn't quite an implementation detail, because the value leaves the database: the app passes it to the PDS as the repository to write to, it appears inside every AT URI the user authors, and indexed records will carry it as their author. Code will rely on `user.ID` being a DID, not merely being unique.
+  
+  So I'd make that reliance explicit in two places, so the plain name doesn't hide it:
+  - a check constraint on the column, `check (id like 'did:%')`, so nothing but a DID can ever be stored
+  - a doc comment on `model.User.ID` saying it is the user's DID
+  
+  That gives:
+  
+  ```sql
+  create table users (
+    id text primary key check (id like 'did:%'),
+    created text not null default (...),
+    updated text not null default (...),
+    handle text,
+    active int not null default 1 check (active in (0, 1))
+  ) strict;
+  ```
+  
+  One naming consequence to be aware of: tables that describe the network at large, such as indexed records, will still have columns called `did`, because an author there is not necessarily a user of this app. A join between the two reads `users.id = records.did`. I think that asymmetry is accurate, since it marks which side is "our users" and which is "anyone on the network".
+  
+  Last identity question: **how does the first admin get the role?** I'd leave it at a manual insert into `users_roles` by DID, documented in one line, and not add an env var of admin DIDs. Agreed?
+
+❯ Yes, and don't assume there's an admin in every app. The scaffolding is just available for it.
+
+⏺ Agreed, and that has a concrete consequence, because the template does assume an admin today in three places:
+  
+  - the migration seeds a role named `admin`
+  - `model.RoleAdmin` is a constant in the code
+  - the test fixture is `admin.sql`, a user holding that role
+  
+  To match what you said, I'd remove the seed and the constant, and turn the fixture into a neutral one: a user with an example role and permission, used only to test `GetPermissions`. The four tables, `GetPermissions`, and glue's permission middleware stay as the scaffolding. A fork that wants an admin adds one line to a migration, and the docs get a short paragraph on how to define a role and grant it to a DID.
+  
+  That settles the identity model:
+  
+  | Decision | Outcome |
+  |---|---|
+  | Primary key | `id`, holding the DID, with a check constraint and a doc comment |
+  | `handle` | Nullable cached display value, refreshed at login |
+  | `name` | Dropped; the UI shows the handle, then the DID |
+  | `active` | The app's own ban flag, unrelated to PDS status |
+  | Row creation | Upsert on first successful login |
+  | Roles and permissions | Tables and middleware stay; no seeded role, no `RoleAdmin` |
+  | PDS account status | Not stored here; belongs to an indexer's table if we add one |
+  
+  I won't start a builder on this alone. Nothing can create a user row until login exists, so the schema change would land untestable from the outside. It goes into the same piece of work as OAuth login, which is the next topic.
+  
+  Do you want the admin seed, constant, and fixture removed as described before we move on to login?
+
+❯ No, keep the admin then.
+
+⏺ The admin stays: the seeded `admin` role, `model.RoleAdmin`, and the `admin.sql` fixture all remain as they are. A fork that has no admin simply never grants the role.
+  
+  The identity model is otherwise settled as in the table above, with the roles row now reading "tables, middleware, seeded `admin` role, and `RoleAdmin` all stay". The fixture changes only as far as the schema forces it: the user's `id` becomes a DID, and `name` goes.
+  
+  On to login. audioadastra gives us a design that is mostly right, so I'd carry it over and fix its four defects. The carried-over part needs no decision from you unless you object:
+  
+  - indigo's OAuth client behind an app-owned `atproto` package
+  - confidential client in production, localhost public client in dev, chosen from `BASE_URL`
+  - client metadata at `/oauth-client-metadata.json`, with a JWKS endpoint
+  - OAuth `state` bound to the browser's cookie session
+  - pending requests and per-device sessions stored in SQLite
+  - granular scopes, with granted scopes stored and checked
+  
+  The first fix that needs your call is **logout**. Glue registers `POST /logout` itself, with no hook, and it only destroys the cookie. For atproto, logout must also revoke the OAuth session at the user's authorization server. Three ways to get there:
+  
+  1. **Add a logout hook to glue** (my preference). Glue's server options gain an optional function that runs before the cookie is destroyed. The template passes one that revokes the session. This fixes it where the limitation lives, and glue is yours.
+  2. **Register the route twice**, as audioadastra does, relying on the router letting the app's handler win. It works today but depends on routing behaviour nobody promised.
+  3. **Use a different path**, such as `/oauth/logout`, and leave glue's `/logout` in place. That leaves a second logout endpoint that silently skips revocation.
+  
+  Option 1 means a small change in the glue repository first, then a version bump here. Add the hook to glue?
+
+❯ Let's tackle login as a separate step, that's a bigger one to get right.
+
+⏺ Agreed, login gets its own step with its own definition of done, and the logout question waits for it.
+  
+  That changes my earlier view on the identity schema. I said I wouldn't build it alone because nothing can create a user row before login exists. But with login as a large separate step, landing the schema first makes that step smaller, and the schema is testable on its own at the database level:
+  
+  - the check constraint rejects an `id` that isn't a DID
+  - `GetUser`, `IsUserActive`, and `GetPermissions` work against DID-keyed rows
+  - a new upsert, the one login will call, creates a user on first sight, refreshes the handle on later ones, and never touches `active`
+  - a null handle round-trips
+  
+  There is also a batch of mechanical changes from my original "change" list that could ride along, since they are equally small and equally independent of login:
+  
+  - rename the Go module and app name from `app` to `appproto`, including the tracer name, favicon call, Makefile, Dockerfile, and `.gitignore`
+  - replace the "App" home page text and the Fathom site ID placeholder "123"
+  - finish the stub sentence in `AGENTS.md` ("This is a web app for"), and point it at the atproto skill
+  
+  I'd keep those as a second, separate pull request, so the identity change stays easy to review.
+  
+  Shall I start a builder on the identity schema now, as its own pull request?
+
+❯ Don't rename the Go module (it's always "app", never renamed, also in apps using the template), don't change home page text nor Fathom
+
+  (used Skill)
+
+⏺ Understood on all three: the module stays `app`, and the home page text and Fathom ID stay as they are. I was wrong to treat those as placeholders to fill in; they are the template's conventions, and forks keep them too.
+  
+  That empties my "mechanical changes" batch except for one item, the stub sentence in `AGENTS.md` ("This is a web app for"). I now suspect that is also deliberate, a blank for each fork to complete, so I'll leave it alone unless you say otherwise.
+  
+  I'll record the module rule in the Memory section of `AGENTS.md`, so a later session doesn't propose the rename again:
+  
+  > **The Go module is always `app`.** Never rename it, here or in an app created from the template (Markus, 2026-12-21). The home page text and the Fathom site ID are likewise left as they are in the template.
+  
+  It will travel with the next pull request, not as a commit of its own. It also reads like a rule for `maragudk/app` itself, so you may want it upstream, where every fork inherits it.
+  
+  That leaves the question from before, which your message didn't cover: shall I start a builder on the identity schema now, as its own pull request ahead of login?
+
+❯ Yes
+
+  (used EnterWorktree, Bash ×4, Write ×2)
+
+⏺ A builder is working on the identity schema in its own tab (`did-builder`), on branch `worktree-did-users`. The diary for this step is started, and the module-name rule is in the Memory section of `AGENTS.md`, travelling with this branch.
+  
+  What the builder is making:
+  
+  - **The `users` table as agreed**: `id` holds the DID with a check constraint, `handle` is nullable, `name` is gone, and `active` is unchanged. The seeded `admin` role, `model.RoleAdmin`, and the admin fixture stay.
+  - **One new database method, the upsert login will call.** It creates the user on first sign-in and refreshes the handle afterwards. It never touches `active`, so a banned user who signs in again stays banned. It is a single statement, so two simultaneous first logins can't collide.
+  - **No login, no routes, no atproto dependency, and no changes to glue.** `go.mod` must come out untouched.
+  
+  Two details I settled in the brief that we didn't discuss, so you can overrule them:
+  
+  - **The handle constraint also rejects the empty string and `handle.invalid`**, so "no handle" has exactly one representation, null.
+  - **`handle` is not unique.** It is a cache, and when a handle moves from one account to another, both rows can briefly hold it. A unique index would turn that into a failed login.
+  
+  For the three properties that matter most, the builder has to prove its tests by planting the fault and showing the test fail: the DID constraint, the handle constraint, and the upsert never reactivating a banned user.
+  
+  I'll report when it's done.
+
+❯ <task-notification>
+  <task-id>bqpdcieof</task-id>
+  <tool-use-id>toolu_011b1QVTdHeWmATWzufgxNJU</tool-use-id>
+  <output-file>/private/tmp/claude-502/-Users-maragubot-Developer-appproto/58a8a9b8-689b-41ba-a0d7-a2a3cdd12011/tasks/bqpdcieof.output</output-file>
+  <status>completed</status>
+  <summary>Background command "Wait for the builder to finish, block, or ask a question" completed (exit code 0)</summary>
+  </task-notification>
+
+  (used Bash ×3)
+
+⏺ The identity schema is done and up as a pull request: https://github.com/maragudk/appproto/pull/3
+  
+  I read the upsert, ran the affected tests myself (they pass), and closed the builder's tab. `go.mod` is untouched, and the admin role, constant, and fixture are all still there.
+  
+  ## What it built
+  
+  - **`users`** is now `id` (the DID, no default), `created`, `updated`, `handle` (nullable), and `active`.
+  - **`UpsertUser(ctx, id, handle)`** creates the user on first sign-in and refreshes the handle afterwards. It never touches `active`.
+  - **The three key tests are proven.** With each fault planted (no DID constraint, no handle constraint, an upsert that writes `active`), the matching test failed, then passed again once the fault was removed.
+  
+  ## Where it went beyond the brief
+  
+  All three came out of its three-model review. I think each is an improvement, but they are yours to overrule:
+  
+  1. **The DID check is stricter than "starts with `did:`".** It now requires a lowercase method and something after it, so `did:`, `did:plc:`, and `did:PLC:x` are rejected. It is still a guard against storing the wrong kind of value, not full syntax validation.
+  2. **`handle.invalid` is rejected in any letter case**, not only the exact string.
+  3. **`updated` changes only when the handle changes.** Originally every login bumped it, even with the same handle. Now it means "last change", not "last login". A fork that wants a last-login time needs its own column.
+  
+  ## Two things worth knowing
+  
+  - **The nullable handle is a `*string` in Go.** It needs no extra code to scan or bind, but two `model.User` values can no longer be compared with `==`, so the tests use a small helper. The alternative is `sql.Null[string]`, which compares cleanly but is clumsier at every call site. I'd keep the pointer.
+  - **The upsert reads the row back in the same transaction** instead of using `returning`. In SQLite, `returning` yields the row before triggers run, so the `updated` timestamp would come back stale. The builder confirmed this by trying it and watching the test fail.
+  
+  The builder also touched one file I hadn't listed, `service/fat_test.go`, because it used the old fixture ID and `user.Name` and no longer compiled.
+  
+  Checks are running on #3. As before, I'll merge only when you name it, and only once they pass.
+
+❯ The fabrik plugin sent a message:
+  Resource warning (informational, no reply needed):
+  - fseventsd is using 10 GB of memory. It is a known macOS bug for it to grow without bound under heavy file churn.
+  These are machine-wide readings, and many agent sessions usually run on this machine at once, so other sessions or processes may be the cause, not necessarily this session.
+  
+  This is how Claude Code surfaces a prompt a plugin submits between turns — it starts this turn in the user's place. Address the message above.
+
+⏺ Noted: that's a machine-wide reading about `fseventsd`, and nothing in this session is running right now, so there is nothing for me to stop or change. It is your call whether to restart it; I won't touch a system process I didn't start.
+  
+  Pull request #3 is still waiting on your review and a merge instruction.
+
+❯ <command-message>fabrik:address-code-review</command-message>
+  <command-name>/fabrik:address-code-review</command-name>
+
+  (used Bash)
+
+⏺ There is one review comment on #3, from you, on `sqlite/auth.go` line 27:
+  
+  > I usually call it `SaveUser`
+  
+  **My assessment: agree.** `UpsertUser` names the SQL mechanism, while `SaveUser` names what the caller wants, and it matches your convention across projects. The brief left the name to the builder ("name it to fit the codebase"), and it had no existing save method here to copy.
+  
+  One thing the rename shouldn't hide: this method is narrower than "save" might suggest. It only ever writes the handle on an existing user and deliberately leaves `active` alone. The doc comment already says so, and I'd keep that wording under the new name.
+  
+  The change would be the method name, its doc comment, the test function `TestDatabase_UpsertUser` and its call sites, and the mentions in the pull request description. The diary entries stay as written, since they record what happened at the time; the builder who does the rename adds a step noting it.
+  
+  Rename to `SaveUser`?
+
+❯ Yes.
+
+  (used Bash, Agent)
+
+⏺ That was the only comment on #3, so triage is complete. I replied on the thread and resolved it.
+  
+  A sub-agent is now doing the rename on the branch: the method and its doc comment, the test function and call sites, and a short diary step recording the change. Existing diary entries stay as written. Once it reports, I'll check the result, push, and update the pull request description to say `SaveUser`.
+
+  (used Bash)
+
+⏺ The rename is pushed to #3 as `8e9f5f0`: the method is now `SaveUser`, with its test function and call sites renamed to match. Behaviour, signature, and SQL are unchanged, and lint and tests pass locally.
+  
+  I also updated the pull request description to say `sqlite.Database.SaveUser`, and the diary has a short step recording the rename. No mention of "upsert" remains outside the diary's earlier entries, which stay as history.
+  
+  The push restarted the checks on #3. It's ready for another look, and I'll merge when you name it and the checks are green.
+
+❯ merge 3
+
+  (used Bash ×3, ExitWorktree)
+
+⏺ #3 is merged with a merge commit, after all five checks passed on the rename commit. Local `main` is at `9fc37b1`, and the worktree, both copies of the branch, and the builder tab are gone.
+  
+  Where the template stands now:
+  
+  - **Stripped**: email identity, S3, and the tenant layer.
+  - **Identity**: `users` keyed by DID in `id`, a nullable cached `handle`, the app's own `active` flag, and `SaveUser` ready for login to call.
+  - **Unchanged**: roles and permissions with the seeded `admin` role, sessions, the job queue, the module name `app`, the home page, and Fathom.
+  
+  Nothing can sign in yet. The next step is login, the big one. Before I write requirements for it, these are the decisions I'll need from you, one at a time:
+  
+  1. **Logout**: a hook in glue, so sign-out also revokes the OAuth session (the question I left hanging).
+  2. **Testing**: audioadastra's in-process fakes plus a real local PLC and PDS under docker-compose, given that this template dropped Docker dependencies in November.
+  3. **Scopes**: what the template requests at login when it has no record types of its own yet. That ties into whether there is a worked example record.
+  4. **The four audioadastra defects** to fix by design: unserialized token refresh, zombie sessions after a failed refresh, no garbage collection, and no key rotation.
+  
+  Shall we start with logout?
+
+❯ 1: yeah, let's make a hook in glue to replace the logout handler, the same way we inject other middleware. Make a PR for me to review.
+  2: Check what ../samsin did for testing, we have a compose setup
+  3: Could we maybe just request access to something from the Bluesky profile by default? Perhaps email address, even though we don't need it?
+  4: Don't know yet
+
+  (used Agent, Bash ×5, Write)
+
+⏺ Taking your four answers in order.
+  
+  **1. Logout hook in glue: started.** A builder is working in a fresh worktree of the glue repository, on branch `logout-hook`. It adds an optional field to glue's server options, modelled on the existing `HTTPRouterInjector`. When the app sets it, glue calls the app's function in place of registering its built-in logout route. When it's unset, nothing changes. The built-in `Logout` stays exported. The builder has to prove "replaced, not added" by planting a double registration and showing its tests fail, then it opens a pull request on `maragudk/glue` for you and does not merge it.
+  
+  **2. Testing: researching samsin.** A sub-agent is reading samsin's compose setup: the services and pinned versions, TLS and hostnames, how tests create accounts and drive the OAuth flow, how CI runs it, and how it differs from audioadastra's stack. It will come back with what to copy as-is, what to copy with changes, and what to leave out.
+  
+  **3. Scopes: I'd push back on requesting email.** Here is what the options look like:
+  
+  - **Reading a Bluesky profile needs no permission at all.** Public records are readable by anyone, and scopes cover only writes and things that need the account's authority. So "access to something from the Bluesky profile" is either nothing to request (reading) or a lot to request (writing someone's Bluesky profile from a template app).
+  - **`account:email` is a real, working choice**, and it would exercise the granted-scope check with a genuine partial grant, since it is the one permission the docs say users commonly decline. But it asks every user of every fork for their email address by default, for no use. Forks inherit defaults, and this one is easy to ship by accident.
+  - **Requesting only `atproto` is valid.** That's the protocol's "sign in with atproto" mode: the full flow runs, the app learns the DID, and the consent screen asks for nothing beyond identity. The partial-grant and declined-scope paths can still be tested, against the fakes, without asking real users for anything.
+  
+  My recommendation is `atproto` alone, with the scope list as one clearly marked constant that a fork extends. If you want the template to demonstrate a second scope end to end, I'd rather it be a scope for a small example record the template owns, which brings back the worked-example question.
+  
+  **4. The four defects: parked** until you've seen more. I'll bring them up one at a time when we write the login requirements.
+  
+  Scopes is the one I need an answer on: `atproto` only, or `atproto` plus `account:email`?
+
+⏺ The samsin research is back, and it changes the picture: samsin's compose setup can't test OAuth as it stands. The scopes question from my last message is still open too; I'll come back to it after this.
+  
+  ## What samsin has
+  
+  - **One container** running a local PLC directory and one PDS in a single Node process, from Bluesky's `@atproto/dev-env` package. It is pinned by image digest and lockfile, read-only, and disposable.
+  - **Plain `http://localhost` only**: no TLS, no proxy.
+  - **A bash smoke test using password sessions.** No OAuth, no web app, no Go tests against the container, and it isn't in CI.
+  - **Fast startup**: 29 seconds uncached, 2.4 seconds after.
+  - **Built for Spaces.** It runs a recent PDS (0.7.2), which is the version line that supports them.
+  
+  ## Why it can't do OAuth yet
+  
+  indigo's OAuth client requires `https` with no port, and its default transport blocks loopback addresses. So a PDS on `http://localhost:32583` is rejected before the flow starts. Samsin's own research notes say the same.
+  
+  ## What audioadastra has
+  
+  That's where the working OAuth test setup lives:
+  
+  - **Four services**: Postgres, a PLC built from a pinned commit, a floating `pds:0.4` image, and Caddy with a local CA serving `pds.localhost` and `*.test`.
+  - **Go helpers** that trust the CA and dial those names on loopback, so no `/etc/hosts` edits.
+  - **Browser tests** in headless Chrome through sign-in and consent, plus an in-process fake network for failure paths.
+  - **It runs in CI** through your shared workflow with `compose: true`. Compose takes 41 to 52 seconds to start there, and the whole test step 67 to 103 seconds.
+  
+  Its PDS image is old and unpinned, which is a problem if Spaces ever come into scope.
+  
+  ## The choice
+  
+  1. **Samsin's container behind Caddy** (my preference). It is small, pinned, current, and Spaces-capable. Caddy and the Go helpers come from audioadastra. The catch: nobody has run it. The published source suggests that passing the PDS a hostname of `pds.localhost` gives the right HTTPS issuer, but that's a reading, not a test. It would need a short spike first, with audioadastra's stack as the fallback. It also carries npm upkeep: samsin's dependency tree raised 54 Dependabot alerts, cleared with overrides.
+  2. **Audioadastra's stack with the PDS image pinned.** It is proven for OAuth today. It is heavier and slower to start, and upgrading it to a Spaces-capable PDS later is its own piece of work.
+  
+  Two constraints apply to both:
+  - The shared CI workflow needs the compose file at the repository root with literal ports, which samsin's layout doesn't have.
+  - Neither gives each checkout its own network, since both bind fixed ports. Tests cope by creating random accounts on one shared stack.
+  
+  Either way, Docker comes back as a test dependency, after the template dropped it in November. And mini5 has no Docker installed, so the builder that does this can't run it here.
+  
+  The agent also raised a fair doubt: when you said "check what samsin did", did you mean samsin's container specifically, or were you thinking of audioadastra's OAuth test stack?
+  
+  Which stack: a spike on samsin's container behind Caddy, or audioadastra's as it is?
+
+❯ <task-notification>
+  <task-id>a9d0ed0a4606c099b</task-id>
+  <tool-use-id>toolu_01HRa9dNyY8UzzXmQ7Sy1vgA</tool-use-id>
+  <output-file>/private/tmp/claude-502/-Users-maragubot-Developer-appproto--claude-worktrees-did-users/58a8a9b8-689b-41ba-a0d7-a2a3cdd12011/tasks/a9d0ed0a4606c099b.output</output-file>
+  <status>completed</status>
+  <summary>Agent "Research samsin atproto testing" finished</summary>
+  <note>A task-notification fires each time this agent stops with no live background children of its own. The user can send it another message and resume it, so the same task-id may notify more than once.</note>
+  <result>This agent's report was delivered to you as a message from "a9d0ed0a4606c099b" (its SubagentHandback call). Read it there; it is not repeated here.
+  </result>
+  <usage><subagent_tokens>162412</subagent_tokens><tool_uses>19</tool_uses><duration_ms>105452</duration_ms></usage>
+  </task-notification>
+
+❯ Spaces is most definitely in Scope. mini5 has Docker installed now, it's fine as a dep here (better than the alternative, to run PDS etc. on the machine directly). Try samsin's container with Caddy in front, fall back to the other approach if needed.
+
+  (used Bash ×5, EnterWorktree, Write ×2)
+
+⏺ Spaces are now in scope, and a builder is working on the test network in its own tab (`testnet-builder`), on branch `worktree-testnet`. Docker is installed on mini5 at `~/.docker/bin`, which isn't on the default path, so the builder has been told where to find it.
+  
+  What it's building:
+  
+  - **The stack**: samsin's container (local PLC plus a Spaces-capable PDS), copied in and adapted, with Caddy in front for TLS. The compose file sits at the repository root so your shared CI workflow can run it with `compose: true`.
+  - **Go test helpers**: one that hands a test the running network with an HTTP client that trusts the local CA, and one that creates a fresh account with a random `.test` handle.
+  - **The evidence that it can carry OAuth**, as tests that stay in the repository:
+    - a handle resolves to its DID and back through the local PLC
+    - the PDS advertises an `https` issuer with no port
+    - indigo's OAuth client can start an auth flow against it
+    - the resulting sign-in page loads through Caddy
+    - one check that the PDS answers a Spaces call
+  
+  The full sign-in through a browser belongs to the login step, since it needs the app's login routes.
+  
+  One requirement I added that we didn't discuss: **the stack must not bind fixed host ports.** audioadastra's stack takes 443 and 2582, and this machine runs many worktrees at once, so a second stack would collide. The builder is to derive ports from the checkout path, as the app already does for its own port, and have the Go HTTP client dial `pds.localhost` on that derived port. If that proves impossible, it stops and asks.
+  
+  If samsin's container can't be made to act as an OAuth server behind Caddy, the builder stops and reports why, with evidence. It does not build the audioadastra fallback itself; that would go to a fresh builder.
+  
+  Two builders are now running: this one, and the glue logout hook. I'll report on each as it finishes.
+  
+  The scopes question is still open from before: `atproto` only at login, or `atproto` plus `account:email`?
+
+❯ <task-notification>
+  <task-id>b7ts6wazc</task-id>
+  <tool-use-id>toolu_01HiPe1G4c1XjsbT4DJUzNZb</tool-use-id>
+  <output-file>/private/tmp/claude-502/-Users-maragubot-Developer-appproto--claude-worktrees-did-users/58a8a9b8-689b-41ba-a0d7-a2a3cdd12011/tasks/b7ts6wazc.output</output-file>
+  <status>completed</status>
+  <summary>Background command "Wait for the glue builder to finish, block, or ask a question" completed (exit code 0)</summary>
+  </task-notification>
+
+  (used Bash ×2)
+
+⏺ The glue logout hook is ready for your review: https://github.com/maragudk/glue/pull/230
+  
+  All three checks pass, and it is not merged. I closed the builder's tab; its worktree in the glue repository stays until the pull request is settled.
+  
+  ## What it adds
+  
+  A new optional field, `http.NewServerOptions.HTTPLogoutInjector func(*Router)`, named and typed after `HTTPRouterInjector` and placed right before it.
+  
+  - **Unset**: glue registers its built-in `POST /logout`, exactly as today. No existing test changed.
+  - **Set**: glue calls the app's function at the same point and does not register its own route.
+  
+  Nothing else was exported or changed. The built-in `http.Logout` keeps its signature, and the builder checked from an external package that an app can both write its own handler (using `r.SM.Destroy` and `GetUserIDFromContext`) and still call the built-in.
+  
+  ## Things to look at in review
+  
+  1. **The injected function gets a nested group, not the HTML group's own router.** This departs from my brief, and I think the builder is right. With the outer router, middleware an app added inside the logout injector leaked onto every route registered through `HTTPRouterInjector`. It saw that happen in a test, which it kept as a fifth case. `HTTPRouterInjector` already gets a nested group the same way.
+  2. **A function that registers nothing leaves the app with no logout at all**: `POST /logout` returns 404. That is the "replaced, not added" rule working as specified, and it's documented on the field. Both Claude reviewers on its panel would have preferred a plain handler that glue mounts itself, which rules that mistake out. The builder kept the shape you asked for. If you'd rather have the handler shape, this is the moment to say so.
+  3. **A `POST /logout` registered through `HTTPRouterInjector` still wins** over both the built-in and the new injector, because it is registered last. That's the old audioadastra workaround still functioning. The template will register logout in one place only.
+  
+  ## Evidence
+  
+  The builder planted the fault, calling the built-in alongside the injected function, in both orders. Registered after, three tests fail. Registered before, only the "registers nothing" test fails, because the app's route silently overwrites the built-in. So that one test is what pins the rule.
+  
+  ## Caveats
+  
+  - **The review panel covered two model families, not three.** Gemini was out of quota, so a second Claude reviewer stood in. The fixes made after the review were not reviewed again.
+  - **One test fails locally and passes in CI**: `TestLiveSendTransactional`, which needs a Lettermint key that isn't on this machine.
+  
+  The test network builder is still running. And the scopes question is still open: `atproto` only, or with `account:email`?
+
+❯ <task-notification>
+  <task-id>bz827yav6</task-id>
+  <tool-use-id>toolu_01MUe7owfkMp6HJ35VhSz9by</tool-use-id>
+  <output-file>/private/tmp/claude-502/-Users-maragubot-Developer-appproto--claude-worktrees-did-users/58a8a9b8-689b-41ba-a0d7-a2a3cdd12011/tasks/bz827yav6.output</output-file>
+  <status>completed</status>
+  <summary>Background command "Wait for the test network builder to finish, block, or ask a question" completed (exit code 0)</summary>
+  </task-notification>
+
+  (used Bash ×3)
+
+⏺ The test network builder hasn't finished: it paused on a permission prompt. As with the first builder, it bundled a long scripted file edit with other commands, and Claude Code's safety check couldn't rule out a dangerous removal in a command it couldn't fully parse. I could see only the tail, so I didn't approve it. The prompt times out by itself in under two minutes, after which the builder redoes the step in smaller commands.
+  
+  From the visible part, it is well along: it was editing the CI workflow to pass `compose: true`, adjusting the Caddyfile, and about to time `make testnet-up` and run the tests in `atprototest`.
+  
+  This is the second builder to trip the same check, despite a warning in the brief. That's worth a fabrik improvement: the builder definition could tell builders to make file edits with the edit tool, not heredoc scripts chained to other commands. Want me to note that for `/improve-skill` later?
+  
+  Glue #230 is waiting on your review, and the scopes question is still open.
+
+❯ merge glue 230
+
+  (used Bash ×4)
+
+⏺ Glue #230 is merged with a merge commit (`2f0e98a`), after its three checks passed. The glue worktree and local branch are removed, the remote branch was already deleted by GitHub on merge, and glue's local `main` is fast-forwarded.
+  
+  `HTTPLogoutInjector` is now on glue's `main`. The template picks it up with a glue version bump, which I'd fold into the login step, since that is the first thing to use it.
+  
+  Still running: the test network builder. Still open: scopes at login, `atproto` only or with `account:email`?
+
+❯ atproto only
+
+⏺ Login requests `atproto` only. The scope list will be one marked constant that a fork extends, and the declined-scope and partial-grant paths get tested against fakes, without asking real users for anything.
+  
+  That settles three of the four login decisions:
+  
+  | Decision | Outcome |
+  |---|---|
+  | Logout | Through glue's new `HTTPLogoutInjector`, revoking the OAuth session as well as the cookie |
+  | Testing | Samsin's container behind Caddy, being built now; audioadastra's stack as fallback |
+  | Scopes | `atproto` only |
+  | The four audioadastra defects | Parked until you've seen more |
+  
+  The test network builder is still working; I'll report when it finishes or asks something.
+
+❯ <task-notification>
+  <task-id>bdr1x2i69</task-id>
+  <tool-use-id>toolu_01YGhHz7rjmpEzHzYm5T2ynH</tool-use-id>
+  <output-file>/private/tmp/claude-502/-Users-maragubot-Developer-appproto--claude-worktrees-did-users/58a8a9b8-689b-41ba-a0d7-a2a3cdd12011/tasks/bdr1x2i69.output</output-file>
+  <status>completed</status>
+  <summary>Background command "Let the prompt time out, then wait for the test network builder again" completed (exit code 0)</summary>
+  </task-notification>
+
+  (used Bash ×7)
+
+⏺ Samsin's container works as an OAuth server behind Caddy, so the fallback isn't needed. The test network is up as a pull request, and all five checks pass: https://github.com/maragudk/appproto/pull/4
+  
+  The one thing the builder couldn't test was the workflow on GitHub itself. It now has run there: compose came up healthy in about 43 seconds, and the network tests ran, not skipped.
+  
+  ## How it works
+  
+  - **The stack**: samsin's container (PLC plus a Spaces-capable PDS, pinned by digest and lockfile) with Caddy in front, serving `https://pds.localhost` and `https://*.test` with a local certificate.
+  - **The HTTPS issuer came from one setting.** Giving the PDS a hostname other than `localhost` makes it advertise `https://<hostname>`. The dev-env rewrites that address for its own internal lookups, so the PDS never has to reach port 443 itself.
+  - **No fixed host ports.** Each checkout derives its ports and compose project name from its path. Nothing binds 443 or 2582, so it can't collide with audioadastra's stack or another worktree.
+  - **The CA needs no manual step.** Caddy serves its root certificate on a plain HTTP port, and the test helper fetches it each time.
+  - **Startup**: about 20 seconds to build cold, then 4 seconds to start.
+  
+  ## The evidence
+  
+  These tests stay in the repository:
+  
+  - A new account's handle and DID resolve to each other through the local PLC.
+  - The PDS advertises an `https` issuer with no port.
+  - indigo's OAuth client starts an auth flow and reaches the PDS's sign-in page.
+  - The PDS can create a Space.
+  
+  The builder also proved readiness by planting faults. A wrong upstream made `make testnet-up` fail, and removing the healthchecks made the first test fail three times out of three.
+  
+  ## Decisions for you
+  
+  1. **npm upkeep.** The lockfile brings samsin's open `zod` advisory into this repository. Dependabot here only covers GitHub Actions, so nothing will propose updates for `testnet/` or the image digests. Options: leave it as it is, or add Dependabot coverage for npm and Docker and accept the alert traffic samsin already has.
+  2. **Port collisions.** Three derived ports per checkout out of 10,000 gives roughly a 16% chance that some pair collides across 20 checkouts. The failure is loud and names the port. There's no override. It is the same scheme the app's own port already uses, so I'd leave it.
+  
+  ## Things that changed outside the test network
+  
+  - **`make test` now needs Docker**, since it starts the network first. So does `make benchmark`. `go test -short` still runs without it.
+  - **The port function moved** from `cmd/app` to its own `port` package, so tests can share it.
+  - **`indigo` is now a dependency**, pinned to the commit samsin uses.
+  
+  ## Caveats
+  
+  - **Review covered two model families, not three**; Gemini was out of quota again.
+  - **Removing a worktree doesn't stop its network.** `make testnet-down` has to run first. I'll do that before cleaning up this one.
+  - **Browser tests will need a Chromium.** mini5 has no Google Chrome, only Playwright's builds. The builder showed by hand that headless Chromium reaches the sign-in form when pointed at the derived port. Submitting the form is untested and belongs to the login step.
+  
+  Which way on the npm upkeep: leave it, or add Dependabot coverage for `testnet/`?
+
+❯ Leave the npm
+
+⏺ The npm upkeep stays as it is: no Dependabot coverage for `testnet/`, and the `zod` advisory is tolerated as in samsin.
+  
+  Pull request #4 is ready for your review, with all five checks green. I'll merge it when you name it.
+
+❯ <command-message>fabrik:address-code-review</command-message>
+  <command-name>/fabrik:address-code-review</command-name>
+
+  (used Bash)
+
+⏺ Pull request #4 has no review comments: no inline threads, no general comments, and no submitted reviews. I checked the open pull request on `maragudk/appproto`, which is the only one I have in flight.
+  
+  Two possibilities:
+  - **The review is still pending.** Comments written in GitHub's "Files changed" view stay as a draft until you click "Submit review", and they're invisible to me until then.
+  - **You meant a different source**: comments on another pull request, in a document, or ones you'd like to give me here.
+  
+  Which is it?
+
+❯ sorry, try again
+
+  (used Bash)
+
+⏺ There is one comment on #4, on `cmd/app/main.go` line 62, where the app now calls `port.Local("app")`:
+  
+  > I don't like that port is a package, too low-level to be its own package. Just duplicate the code.
+  
+  **My assessment: agree.** The function is about fifteen lines: a checksum of the checkout path and a name, mapped into 20000 to 29999. A package for that is more structure than it earns, and it adds an import to `cmd/app` for something that was private to it before this pull request.
+  
+  The change would be:
+  - `cmd/app/port.go` and its test go back to where they were, unexported, as on `main`.
+  - `atprototest` gets its own unexported copy.
+  - The `port` package is deleted.
+  
+  One thing the duplication costs, and how I'd contain it: the copies have to produce the same numbers as the Makefile, which computes the ports in shell with `cksum` and passes them to compose. If a copy drifts, tests look for the network on the wrong port. So each copy keeps a test that pins known values for a fixed path, as the app's port test already does. Drift then fails a test, not a test run an hour later.
+  
+  The two Go copies don't strictly need to agree with each other, only each with the shell. The app derives the `app` port, and `atprototest` derives the PDS and PLC ports.
+  
+  Delete the package and duplicate the function?
+
+❯ yes
+
+  (used Bash, Agent)
+
+⏺ That was the only comment on #4, so triage is done. I replied on the thread and resolved it.
+  
+  A sub-agent is making the change on the branch now:
+  - `cmd/app` gets its unexported port function and test back, exactly as on `main`.
+  - `atprototest` gets its own unexported copy, with a test pinning known values and a check that they match the Makefile's `cksum` computation.
+  - The `port` package is deleted.
+  
+  It then runs the full tests against the local network, shuts the network down again, and adds a diary step. I'll check the result and push once it reports.
+
+❯ merge 4 after
+
+⏺ Noted, but I'll ask you once more when it's ready instead of merging on this instruction. Your merge rule in fabrik treats a conditional go-ahead as not enough, because the fix commit doesn't exist yet and nobody has looked at it. When the sub-agent's change is pushed and the checks are green, I'll show you what changed and ask for "merge 4" then.
+
+  (used Bash ×2)
+
+⏺ The review fix is pushed to #4 as `6d1310b`, and all five checks pass on it.
+  
+  What changed:
+  - **The `port` package is gone.**
+  - **`cmd/app` is back to exactly what it is on `main`**: the diff against `main` for that directory is empty, so this pull request no longer touches the app's code at all.
+  - **`atprototest` has its own unexported `hashPort`**, with a test pinning the derived ports for two fixed directories. The sub-agent checked those values against both the raw `cksum` pipeline and the Makefile's own recipe, and all four ports matched.
+  - **The Makefile comment** now points at `hashPort` in `atprototest`.
+  
+  I also corrected the pull request description, which still said the function had moved to a `port` package, and the diary has a step for the change.
+  
+  One limit worth knowing: the pinned tests catch drift in the Go copy. If someone changes the formula in the Makefile instead, only the tests that connect to the network would fail, by not finding it.
+  
+  The full test run against the Docker network passed locally, and the network was shut down afterwards.
+  
+  Ready when you are: say "merge 4" and I'll merge it.
+
+❯ merge 4
+
+  (used Bash ×4, ExitWorktree)
+
+⏺ #4 is merged with a merge commit (`4ea285e`), after all five checks passed on the fix commit. Local `main` is pulled. The worktree, both copies of the branch, the builder tab, and the two Docker images that only that worktree's network used are gone, and no containers of ours are running.
+  
+  Where things stand:
+  
+  | Piece | State |
+  |---|---|
+  | Strip email, S3, tenant layer | Merged (#1) |
+  | Users keyed by DID, `SaveUser` | Merged (#3) |
+  | Local test network, `atprototest` | Merged (#4) |
+  | Glue `HTTPLogoutInjector` | Merged in glue (#230), not yet picked up here |
+  | Login | Not started |
+  
+  For login, three decisions are made: logout through the glue hook, testing against the new network, and `atproto` as the only scope. What's left before I can write its requirements is the set you parked, the four defects in audioadastra's design. Now that the rest is settled, here they are in one line each, so you can see their size before we take them one at a time:
+  
+  1. **Token refresh isn't serialized**, so two concurrent requests can both spend the same single-use refresh token and kill the session.
+  2. **A failed refresh leaves a zombie session**, where the user looks signed in until the next PDS call fails.
+  3. **Nothing garbage-collects** expired sessions and abandoned sign-in attempts.
+  4. **There is one signing key and no rotation**, so replacing it signs everyone out.
+  
+  One thing changes their weight: with `atproto` as the only scope, the template makes no PDS calls after sign-in. So nothing in the template itself would ever refresh a token. A fork will, the moment it writes a record, and Spaces need it.
+  
+  Shall we start with the first, token refresh?
+
+❯ Could you just build the login so it works? We can change the details later. Use your best judgment on the details. Make a PR when done, don't merge it.
+
+  (used EnterWorktree, Bash ×3, Write ×2)
+
+⏺ A builder is on login now, in its own tab (`login-builder`), on branch `worktree-login`. When it's done I'll check the work, open a pull request, and leave it unmerged for you.
+  
+  Since you handed me the details, here are the calls I made, so none of them surprise you in review:
+  
+  **Carried over from audioadastra**, which was checked against the OAuth profile and found sound:
+  - indigo's OAuth client, confined to one `atproto` package
+  - the OAuth `state` bound to the browser's cookie session
+  - one OAuth session per device, keyed by DID
+  
+  **Client type follows `BASE_URL`.** A loopback address gives indigo's keyless development client. Anything else gives a confidential client with a P-256 key from `OAUTH_PRIVATE_KEY`, and the app refuses to start without it.
+  
+  **The four defects:**
+  - **Token refresh**: fixed. There is one live session object per OAuth session in the process, so indigo's own lock serializes refresh. This assumes a single app process.
+  - **Zombie sessions**: fixed. If the OAuth session is gone or dead, the cookie session is destroyed too.
+  - **Garbage collection**: fixed. Abandoned sign-in attempts and expired sessions are swept periodically.
+  - **Key rotation**: left out. indigo's client holds one signing key and binds each session to it, so doing this properly is real design work. One key for now, documented: replacing it signs everyone out.
+  
+  **No switch to loosen network safety.** audioadastra turned SSRF protection off through an environment variable. Here the running app always uses indigo's safe defaults, and only tests pass in the local network's client.
+  
+  **Smaller choices:**
+  - The header shows the handle and a "Sign out" button, or a "Sign in" link. The home page text and Fathom stay untouched.
+  - The `redirect` parameter from glue's `Authorize` is honoured, but only for local paths, so it can't be used as an open redirect.
+  - A banned user is refused at sign-in, and the OAuth session just obtained is revoked.
+  
+  **Testing** is in a real headless browser against the local network: sign in, sign in with a destination, sign out with revocation observed on the PDS side, denied consent, a banned user, and two devices at once. For the six security-relevant checks, the builder has to plant the fault and show the test fail.
+  
+  One limitation you should know about now, because it affects you directly: **in development, sign-in only works from a browser on the same machine as the app.** The development client makes the authorization server redirect to `127.0.0.1`. That's fine for agents driving a browser on mini5, but it won't work from your MacBook over Tailscale. Fixing that means running in development with a public HTTPS address, which I've left for later.
+  
+  This is the largest task so far, so the builder may stop partway at a clean commit and hand the rest to a fresh one. I'll report when it finishes or asks something.

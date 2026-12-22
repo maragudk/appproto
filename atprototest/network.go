@@ -19,6 +19,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/bluesky-social/indigo/atproto/identity"
 	"github.com/bluesky-social/indigo/atproto/syntax"
 	"maragu.dev/errors"
 )
@@ -33,6 +34,21 @@ type Network struct {
 	// Client trusts the network's certificates, and sends requests for .localhost and .test hosts to the network,
 	// whatever port and address they have elsewhere.
 	Client *http.Client
+	// Address on the loopback interface where the network takes HTTPS requests for all .localhost and .test hosts. It's
+	// for clients that can't use Client, such as a browser.
+	Address string
+}
+
+// NewDirectory that resolves identities on the network. It looks up handles over HTTPS only, because no DNS server
+// knows them, and it doesn't cache.
+func (n *Network) NewDirectory() identity.Directory {
+	dir := identity.NewBaseDirectory(
+		identity.WithPLCURL(n.PLCURL),
+		identity.WithHTTPClient(n.Client),
+		identity.WithPLCClient(n.Client),
+	)
+	dir.SkipDNSDomainSuffixes = []string{".test"}
+	return dir
 }
 
 // ports on the loopback interface that a network is published at.
@@ -176,10 +192,12 @@ func connectTo(ctx context.Context, p ports) (*Network, error) {
 		return nil, errors.Newf("no certificate at %v/root.crt", plcURL)
 	}
 
+	address := fmt.Sprint("127.0.0.1:", p.https)
 	n := &Network{
-		PLCURL: plcURL,
-		PDSURL: "https://pds.localhost",
-		Client: newClient(roots, fmt.Sprint("127.0.0.1:", p.https)),
+		PLCURL:  plcURL,
+		PDSURL:  "https://pds.localhost",
+		Client:  newClient(roots, address),
+		Address: address,
 	}
 	for _, url := range []string{n.PLCURL + "/_health", n.PDSURL + "/xrpc/_health"} {
 		if _, err := get(ctx, n.Client, url); err != nil {

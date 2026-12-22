@@ -1,6 +1,8 @@
 package model
 
 import (
+	"context"
+
 	"maragu.dev/glue/model"
 )
 
@@ -17,6 +19,21 @@ type User struct {
 	Handle *string
 	// Active is false when the app has deactivated the user.
 	Active bool
+}
+
+type contextKey string
+
+const contextUserKey = contextKey("user")
+
+// ContextWithUser is the context with the given signed-in user in it.
+func ContextWithUser(ctx context.Context, u User) context.Context {
+	return context.WithValue(ctx, contextUserKey, &u)
+}
+
+// UserFromContext is the signed-in user, or nil if there is none.
+func UserFromContext(ctx context.Context) *User {
+	u, _ := ctx.Value(contextUserKey).(*User)
+	return u
 }
 
 type Role = model.Role
