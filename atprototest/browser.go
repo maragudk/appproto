@@ -23,7 +23,7 @@ type BrowserAction = chromedp.Action[chromedp.Void]
 // NewBrowser for testing, which is closed when the test ends.
 //
 // It's the browser in the CHROME_PATH environment variable, or else Chrome or Chromium from where they are usually
-// installed. The test fails if there is none.
+// installed, preferably Chrome. The test fails if there is none.
 func (n *Network) NewBrowser(t *testing.T) *Browser {
 	t.Helper()
 
@@ -32,10 +32,11 @@ func (n *Network) NewBrowser(t *testing.T) *Browser {
 		chromedp.IgnoreCertErrors,
 		chromedp.Flag("host-resolver-rules", fmt.Sprintf("MAP *.localhost:443 %v, MAP *.test:443 %v", n.Address, n.Address)),
 	)
-	if path := os.Getenv("CHROME_PATH"); path != "" {
-		if _, err := exec.LookPath(path); err != nil {
-			t.Fatalf("no browser at CHROME_PATH: %v", err)
-		}
+	path, err := browserPath()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if path != "" {
 		opts = append(opts, chromedp.ExecPath(path))
 	}
 
@@ -46,9 +47,28 @@ func (n *Network) NewBrowser(t *testing.T) *Browser {
 
 	// Doing nothing starts the browser. It lives for as long as this context, so there can be no timeout on it.
 	if err := chromedp.Do(ctx); err != nil {
-		t.Fatalf("error starting a browser, install Chrome or set CHROME_PATH to the path of a Chrome or Chromium binary: %v", err)
+		t.Fatalf("error starting a browser: %v\nIf there is none, or it's the wrong one, install Chrome or set CHROME_PATH to the path of a Chrome or Chromium binary.", err)
 	}
 	return &Browser{ctx: ctx}
+}
+
+// browserPath to start the browser from, or the empty string to leave the choice to chromedp.
+//
+// On its own, chromedp prefers Chromium to Chrome. On Ubuntu, AppArmor only lets programs that it has a profile for use
+// the sandbox. Chrome from Google's package has one, but a Chromium that was just unpacked somewhere, like the one on
+// GitHub's runners, doesn't, and refuses to start. So prefer Chrome, which works without turning the sandbox off.
+func browserPath() (string, error) {
+	if path := os.Getenv("CHROME_PATH"); path != "" {
+		path, err := exec.LookPath(path)
+		if err != nil {
+			return "", fmt.Errorf("no browser at CHROME_PATH: %w", err)
+		}
+		return path, nil
+	}
+	if path, err := exec.LookPath("google-chrome"); err == nil {
+		return path, nil
+	}
+	return "", nil
 }
 
 // Do the actions as one step of a test. If they fail, the test does too, and the error says where the browser was.

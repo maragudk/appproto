@@ -19,7 +19,7 @@ Tests that talk to the AT Protocol network use a local PLC directory and PDS in 
 - `make test` starts it if needed. `go test -short ./...` skips the tests that need it. Go caches test results without looking at the network, so add `-count=1` when you run `go test` yourself.
 - In a test, get it with `atprototest.NewNetwork(t)`, and call `CreateAccount(t)` on that for a fresh account.
 - The app doesn't need it to start.
-- Some of the tests drive a browser, which you get with `NewBrowser(t)` on the network. They use Chrome or Chromium from where it's usually installed, or the binary in the `CHROME_PATH` environment variable. Playwright's builds, under `~/Library/Caches/ms-playwright` on a Mac, work.
+- Some of the tests drive a browser, which you get with `NewBrowser(t)` on the network. They use Chrome or Chromium from where it's usually installed, preferably Chrome, or the binary in the `CHROME_PATH` environment variable. Playwright's builds, under `~/Library/Caches/ms-playwright` on a Mac, work.
 
 ### Signing in
 

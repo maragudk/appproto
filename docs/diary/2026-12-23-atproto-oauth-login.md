@@ -244,3 +244,54 @@ After the active check moved to the store, the planted fault for a deactivated u
 
 - glue should keep the query of some routes off its span. All three reviewers raised it, and the app can't do more than it does, because its middleware runs inside glue's.
 - If storing refreshed tokens fails and nothing changes them again before the session leaves memory, the user has to sign in again. Two reviewers raised it. It takes a database that can't be written to, so I only made it visible.
+
+## Step 5: Start a browser that has a sandbox in CI
+
+**Author:** ci-fix sub-agent
+
+### Prompt Context
+
+**Verbatim prompt:** (excerpts from a longer brief by the lead) "They pass on this Mac. On the GitHub Actions Ubuntu runner every test that starts a browser fails with: [...] No usable sandbox! [...] First, find out how /Users/maragubot/Developer/audioadastra handles this [...] Prefer doing the same thing here. Expected fix: start Chrome with the sandbox disabled (`chromedp.NoSandbox` / `--no-sandbox`) only where it is needed. [...] follow its condition unless you see a clear reason not to, and say which you chose and why."
+**Interpretation:** The first CI run of pull request #5 failed. Make the browser start there, the way audioadastra does, and turn the sandbox off only if that's necessary.
+**Inferred intent:** Green CI, without a weaker browser on developers' machines.
+
+### What I did
+
+audioadastra never turns the sandbox off. It starts `/usr/bin/google-chrome` by name, where the tests here left the choice to chromedp. `browserPath` in `/atprototest/browser.go` now prefers `google-chrome` from the PATH, after `CHROME_PATH` and before chromedp's own search. The sandbox stays on everywhere, so there is no condition on `CI` or the operating system.
+
+The error for a browser that doesn't start now has the cause first, and the advice to install Chrome or set `CHROME_PATH` after it. `/AGENTS.md` says that Chrome is preferred.
+
+### Why
+
+chromedp looks for `chromium` before `google-chrome`, and GitHub's runner has both. Its image script installs Chrome from Google's package, but unpacks Chromium from a zip file and links it as `/usr/bin/chromium`. AppArmor blocks the sandbox for programs without a profile, and nothing gives that Chromium one. With Chrome, `--no-sandbox` isn't needed.
+
+### What worked
+
+Comparing the CI logs of the two repositories. audioadastra's last successful run was on the same version of the runner image, 20261214.36, so the difference had to be in the tests.
+
+`make lint`, `go build ./...`, `go vet ./...`, `go test -short -count=1 ./...`, and `make test` pass. The browser tests also pass without `CHROME_PATH`, with a script called `google-chrome` on the PATH that starts Playwright's build, so the new lookup has started a real browser.
+
+### What didn't work
+
+Nothing failed locally. The failure in CI, for every test with a browser, was:
+
+```
+FATAL:content/browser/zygote_host/zygote_host_impl_linux.cc:145] No usable sandbox! If you are running on Ubuntu 23.10+ or another Linux distro that has disabled unprivileged user namespaces with AppArmor, see https://chromium.googlesource.com/chromium/src/+/main/docs/security/apparmor-userns-restrictions.md.
+```
+
+### What I learned
+
+"No usable sandbox!" on a runner can mean that it's the wrong browser, and not that the machine can't have a sandbox.
+
+### What was tricky
+
+The error doesn't say which binary was started, so the log alone doesn't show that it was Chromium. That comes from chromedp's search order and the image's install script.
+
+### What warrants review
+
+- `browserPath`. This Mac can't reproduce the failure, so only CI can confirm the fix, after a push. I didn't look at the AppArmor profiles on the runner itself.
+- I didn't run the tests with `CI=true`, because nothing in the fix depends on it.
+
+### Future work
+
+None if CI passes. If Chrome is blocked there too, the fallback is `chromedp.NoSandbox` when `CI` is `true`.
