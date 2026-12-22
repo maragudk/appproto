@@ -18,7 +18,6 @@ import (
 	"app/html"
 	"app/http"
 	"app/jobs"
-	"app/port"
 	"app/service"
 	"app/sqlite"
 )
@@ -59,7 +58,7 @@ func start(ctx context.Context, log *slog.Logger, eg app.Goer) error {
 
 	defaultAddress := ":8080"
 	if env.GetBoolOrDefault("SERVER_ADDRESS_LOCAL", false) {
-		appPort, err := port.Local("app")
+		appPort, err := port("app")
 		if err != nil {
 			return err
 		}

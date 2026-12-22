@@ -21,8 +21,6 @@ import (
 
 	"github.com/bluesky-social/indigo/atproto/syntax"
 	"maragu.dev/errors"
-
-	"app/port"
 )
 
 // Network is the local AT Protocol network from the repository's compose file: a PLC directory, and a PDS behind a
@@ -115,13 +113,39 @@ func (n *Network) CreateAccount(t *testing.T) Account {
 
 // candidates for the ports of the network in the given repository root, in the order to try them.
 func candidates(root string) []ports {
-	candidates := []ports{{http: port.Hash(root, "testnet-http"), https: port.Hash(root, "testnet-https")}}
+	candidates := []ports{{http: hashPort(root, "testnet-http"), https: hashPort(root, "testnet-https")}}
 	// The defaults in the compose file are the same in every checkout, so another checkout's network can be there,
 	// except on a CI machine, which has only one checkout.
 	if os.Getenv("CI") == "true" {
 		candidates = append(candidates, ports{http: 31080, https: 31443})
 	}
 	return candidates
+}
+
+// hashPort for the given name in the given directory, from a hash of the directory and the name.
+// The hash is the POSIX cksum checksum, so a shell gets the same port from
+// printf '%s' "$dir/$name" | cksum | awk '{ print 20000 + $1 % 10000 }'.
+func hashPort(dir, name string) int {
+	b := []byte(dir + "/" + name)
+
+	// cksum appends the length to the data, least significant byte first, without trailing zero bytes.
+	for n := len(b); n > 0; n >>= 8 {
+		b = append(b, byte(n))
+	}
+
+	var crc uint32
+	for _, c := range b {
+		crc ^= uint32(c) << 24
+		for range 8 {
+			if crc&0x80000000 != 0 {
+				crc = crc<<1 ^ 0x04c11db7
+			} else {
+				crc <<= 1
+			}
+		}
+	}
+
+	return 20000 + int(^crc%10000)
 }
 
 // connect to the first network that listens on one of the given choices of ports, and check its health.

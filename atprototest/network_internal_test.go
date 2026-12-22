@@ -62,3 +62,23 @@ func TestCandidates(t *testing.T) {
 		is.EqualSlice(t, []ports{{http: 20043, https: 26073}, {http: 31080, https: 31443}}, candidates("/home/me/app"))
 	})
 }
+
+func TestHashPort(t *testing.T) {
+	// The expected ports come from the shell, with printf '%s' "$dir/$name" | cksum | awk '{ print 20000 + $1 % 10000 }'.
+	tests := []struct {
+		dir      string
+		name     string
+		expected int
+	}{
+		{dir: "/home/me/app", name: "testnet-http", expected: 20043},
+		{dir: "/home/me/app", name: "testnet-https", expected: 26073},
+		{dir: "/home/me/app/.claude/worktrees/feature", name: "testnet-http", expected: 22818},
+		{dir: "/home/me/app/.claude/worktrees/feature", name: "testnet-https", expected: 25262},
+	}
+
+	for _, test := range tests {
+		t.Run("should return the same port as cksum in the shell for "+test.dir+"/"+test.name, func(t *testing.T) {
+			is.Equal(t, test.expected, hashPort(test.dir, test.name))
+		})
+	}
+}

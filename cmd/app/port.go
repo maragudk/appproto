@@ -1,5 +1,4 @@
-// Package port picks local ports that differ between checkouts of the repository.
-package port
+package main
 
 import (
 	"os"
@@ -7,19 +6,19 @@ import (
 	"maragu.dev/errors"
 )
 
-// Local port for the given name in the working directory, so checkouts in different directories don't collide.
-func Local(name string) (int, error) {
+// port for the given name in the working directory, so checkouts in different directories don't collide.
+func port(name string) (int, error) {
 	dir, err := os.Getwd()
 	if err != nil {
 		return 0, errors.Wrap(err, "error getting working directory")
 	}
-	return Hash(dir, name), nil
+	return hashPort(dir, name), nil
 }
 
-// Hash the given name in the given directory into a port between 20000 and 29999.
+// hashPort for the given name in the given directory, from a hash of the directory and the name.
 // The hash is the POSIX cksum checksum, so a shell gets the same port from
 // printf '%s' "$PWD/$name" | cksum | awk '{ print 20000 + $1 % 10000 }'.
-func Hash(dir, name string) int {
+func hashPort(dir, name string) int {
 	b := []byte(dir + "/" + name)
 
 	// cksum appends the length to the data, least significant byte first, without trailing zero bytes.

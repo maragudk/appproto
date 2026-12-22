@@ -4,7 +4,8 @@ APP_NAME ?= app
 DATABASE_PATH ?= app.db
 
 # The local test network, in Docker. Docker Desktop's command isn't always on the PATH. The project name and ports are
-# different in each checkout, so that networks don't collide. The ports are the same as from port.Hash in Go.
+# different in each checkout, so that networks don't collide. The ports are the same as from hashPort in
+# atprototest/network.go.
 testnet_project = app-testnet-$$(printf '%s' "$$PWD/testnet" | cksum | awk '{ print $$1 }')
 testnet_port = $$(printf '%s' "$$PWD/$(1)" | cksum | awk '{ print 20000 + $$1 % 10000 }')
 TESTNET_COMPOSE = PATH="$$PATH:$$HOME/.docker/bin" \

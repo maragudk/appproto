@@ -131,3 +131,49 @@ To validate, run `make testnet-up`, `go test -count=1 -v ./atprototest`, and `ma
 - OAuth login, with browser tests against this network.
 - `make testnet-down` keeps the images, and a deleted worktree leaves its network running if nobody stopped it first. Someone could clean those up when worktrees are removed.
 - The lockfile brings samsin's one open npm alert, for `zod`, into this repository.
+
+## Step 3: Duplicate the port derivation
+
+**Author:** review-fix sub-agent
+
+### Prompt Context
+
+**Verbatim prompt:** "I don't like that port is a package, too low-level to be its own package. Just duplicate the code." (Markus's review comment on `/cmd/app/main.go` in pull request #4, passed on by the lead with a brief.)
+
+**Interpretation:** Put `/cmd/app` back to what it is on `main`, give `atprototest` its own unexported copy, and delete the `/port` package.
+
+**Inferred intent:** Keep the package list to things that matter on their own. A small function in two places costs less than a package.
+
+### What I did
+
+I restored `/cmd/app` from `main`, so this pull request no longer changes it. `/atprototest/network.go` has its own `hashPort(dir, name)`, which `candidates` uses for `testnet-http` and `testnet-https`. `/port` is gone, and the comment in `/Makefile` that named `port.Hash` now names `hashPort` in `/atprototest/network.go`.
+
+`TestHashPort` in `/atprototest/network_internal_test.go` pins both names for two fixed directories.
+
+### Why
+
+The Makefile, the app, and `atprototest` must agree on the hash, but nothing shares the code now. Pinned values from the shell in both Go tests make a copy that drifts fail its own test.
+
+### What worked
+
+I took the expected ports from `cksum` before running the Go test, and all four matched. The Makefile's own recipe, from `make -n testnet-addresses` with `$PWD` replaced by each fixed directory, printed the same four ports. Lint, build, vet, the short tests, and `make test` against the network passed.
+
+### What didn't work
+
+Nothing failed.
+
+### What I learned
+
+`atprototest` never used `port.Local`. It hashes the repository root that it finds itself, because tests run in their package's directory. So only the hash function is duplicated, not the `os.Getwd` wrapper or its test.
+
+### What was tricky
+
+Nothing in the code. The pinned Go tests don't cover the Makefile itself: if someone changes the formula there, only the tests that connect to the network fail.
+
+### What warrants review
+
+`git diff main -- cmd/app` should be empty, and `hashPort` in `/atprototest/network.go` should have the same body as in `/cmd/app/port.go`. Run `go test -short -count=1 ./atprototest ./cmd/app`.
+
+### Future work
+
+None.
