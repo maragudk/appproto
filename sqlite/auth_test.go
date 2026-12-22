@@ -90,9 +90,9 @@ func TestUsersTable(t *testing.T) {
 	t.Run("lets two users hold the same cached handle", func(t *testing.T) {
 		db := sqlitetest.NewDatabase(t)
 
-		_, err := db.UpsertUser(t.Context(), "did:plc:abcdefghijklmnopqrstuvwx", new("glitter.example.com"))
+		_, err := db.SaveUser(t.Context(), "did:plc:abcdefghijklmnopqrstuvwx", new("glitter.example.com"))
 		is.NotError(t, err)
-		_, err = db.UpsertUser(t.Context(), "did:plc:bcdefghijklmnopqrstuvwxy", new("glitter.example.com"))
+		_, err = db.SaveUser(t.Context(), "did:plc:bcdefghijklmnopqrstuvwxy", new("glitter.example.com"))
 		is.NotError(t, err)
 
 		var count int
@@ -102,11 +102,11 @@ func TestUsersTable(t *testing.T) {
 	})
 }
 
-func TestDatabase_UpsertUser(t *testing.T) {
+func TestDatabase_SaveUser(t *testing.T) {
 	t.Run("creates an active user with the given handle on first call", func(t *testing.T) {
 		db := sqlitetest.NewDatabase(t)
 
-		user, err := db.UpsertUser(t.Context(), "did:plc:abcdefghijklmnopqrstuvwx", new("newcomer.example.com"))
+		user, err := db.SaveUser(t.Context(), "did:plc:abcdefghijklmnopqrstuvwx", new("newcomer.example.com"))
 		is.NotError(t, err)
 		is.Equal(t, model.UserID("did:plc:abcdefghijklmnopqrstuvwx"), user.ID)
 		is.NotNil(t, user.Handle)
@@ -123,7 +123,7 @@ func TestDatabase_UpsertUser(t *testing.T) {
 	t.Run("creates a user without a handle", func(t *testing.T) {
 		db := sqlitetest.NewDatabase(t)
 
-		user, err := db.UpsertUser(t.Context(), "did:web:glitter.example.com", nil)
+		user, err := db.SaveUser(t.Context(), "did:web:glitter.example.com", nil)
 		is.NotError(t, err)
 		is.Nil(t, user.Handle)
 		is.True(t, user.Active)
@@ -136,7 +136,7 @@ func TestDatabase_UpsertUser(t *testing.T) {
 			"did:plc:abcdefghijklmnopqrstuvwx", "old.example.com", "2000-01-01T00:00:00.000Z", "2000-01-01T00:00:00.000Z")
 		is.NotError(t, err)
 
-		user, err := db.UpsertUser(t.Context(), "did:plc:abcdefghijklmnopqrstuvwx", new("new.example.com"))
+		user, err := db.SaveUser(t.Context(), "did:plc:abcdefghijklmnopqrstuvwx", new("new.example.com"))
 		is.NotError(t, err)
 		is.NotNil(t, user.Handle)
 		is.Equal(t, "new.example.com", *user.Handle)
@@ -166,7 +166,7 @@ func TestDatabase_UpsertUser(t *testing.T) {
 					"did:plc:abcdefghijklmnopqrstuvwx", test.handle, "2000-01-01T00:00:00.000Z", "2000-01-01T00:00:00.000Z")
 				is.NotError(t, err)
 
-				user, err := db.UpsertUser(t.Context(), "did:plc:abcdefghijklmnopqrstuvwx", test.handle)
+				user, err := db.SaveUser(t.Context(), "did:plc:abcdefghijklmnopqrstuvwx", test.handle)
 				is.NotError(t, err)
 				is.Equal(t, handleString(test.handle), handleString(user.Handle))
 				is.Equal(t, "2000-01-01T00:00:00.000Z", user.Updated.String())
@@ -177,7 +177,7 @@ func TestDatabase_UpsertUser(t *testing.T) {
 	t.Run("sets the handle to null when absent, which round-trips through GetUser", func(t *testing.T) {
 		db := sqlitetest.NewDatabase(t, sqlitetest.WithFixtures("admin"))
 
-		user, err := db.UpsertUser(t.Context(), adminID, nil)
+		user, err := db.SaveUser(t.Context(), adminID, nil)
 		is.NotError(t, err)
 		is.Nil(t, user.Handle)
 
@@ -197,7 +197,7 @@ func TestDatabase_UpsertUser(t *testing.T) {
 		err := db.H.Exec(t.Context(), `update users set active = 0 where id = ?`, adminID)
 		is.NotError(t, err)
 
-		user, err := db.UpsertUser(t.Context(), adminID, new("reformed.example.com"))
+		user, err := db.SaveUser(t.Context(), adminID, new("reformed.example.com"))
 		is.NotError(t, err)
 		is.True(t, !user.Active, "returned user is still inactive")
 
@@ -209,7 +209,7 @@ func TestDatabase_UpsertUser(t *testing.T) {
 	t.Run("rejects an id that is not a DID", func(t *testing.T) {
 		db := sqlitetest.NewDatabase(t)
 
-		_, err := db.UpsertUser(t.Context(), "alice.example.com", new("alice.example.com"))
+		_, err := db.SaveUser(t.Context(), "alice.example.com", new("alice.example.com"))
 		is.True(t, isCheckConstraintError(err), "must fail on the check constraint, got: "+errString(err))
 	})
 }

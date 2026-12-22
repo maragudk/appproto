@@ -144,3 +144,47 @@ The brief asks for a single upsert statement and for the method to return the us
 ### Future work
 
 The login step calls `UpsertUser` with a DID and handle the atproto SDK has already validated, and should pass the handle normalised to lower case. Nothing records a last-login time; if the app needs one, it gets its own column.
+
+## Step 3: Rename `UpsertUser` to `SaveUser`
+
+**Author:** review-fix sub-agent
+
+### Prompt Context
+
+**Verbatim prompt:** I usually call it `SaveUser`
+
+**Interpretation:** A review comment from Markus on `/sqlite/auth.go`: rename the method `UpsertUser` to `SaveUser`, without changing what it does.
+
+**Inferred intent:** Keep the method name consistent with the naming Markus uses in his other projects.
+
+### What I did
+
+I renamed `(*sqlite.Database).UpsertUser` to `SaveUser` in `/sqlite/auth.go`, including the first word of its doc comment, and renamed `TestDatabase_UpsertUser` to `TestDatabase_SaveUser` with its call sites in `/sqlite/auth_test.go`. The signature, SQL, and the rest of the comment are unchanged. Steps 1 and 2 keep the old name, as a record of what was written then.
+
+### Why
+
+The reviewer asked for it, and nothing outside the tests calls the method yet, so the rename is cheap now.
+
+### What worked
+
+A search for "upsert" across the repository found the name only in those two files and this diary. `go build ./...`, `go vet ./...`, `make lint`, and `make test` all pass after the rename.
+
+### What didn't work
+
+Nothing failed in this step.
+
+### What I learned
+
+Markus's name for a create-or-update method on a user is `SaveUser`.
+
+### What was tricky
+
+Nothing; it is a mechanical rename.
+
+### What warrants review
+
+That the diff of `/sqlite/auth.go` touches only the method name and the first word of its comment. `grep -rn -i "upsert" --exclude-dir=.git --exclude-dir=diary .` should print nothing.
+
+### Future work
+
+The login step should call `SaveUser` where Step 2 says `UpsertUser`.

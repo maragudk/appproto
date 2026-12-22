@@ -21,10 +21,10 @@ func (d *Database) GetUser(ctx context.Context, id model.UserID) (model.User, er
 	return u, nil
 }
 
-// UpsertUser with the given ID and handle, returning the resulting user.
+// SaveUser with the given ID and handle, returning the resulting user.
 // A new user is created active. For an existing user, only the handle is set, to null if handle is nil,
 // so a deactivated user stays deactivated. An unchanged handle leaves the row, and its updated timestamp, alone.
-func (d *Database) UpsertUser(ctx context.Context, id model.UserID, handle *string) (model.User, error) {
+func (d *Database) SaveUser(ctx context.Context, id model.UserID, handle *string) (model.User, error) {
 	var u model.User
 	err := d.H.InTx(ctx, func(ctx context.Context, tx *sql.Tx) error {
 		query := `
